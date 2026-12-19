@@ -1,65 +1,80 @@
-# 铃溪谷 · Bellbrook
+# Bellbrook 2.0　工程手册
 
-一个可离线运行的 3D 微缩造景样板。画山水、树林、花屋与塔楼，让路径和墙体共同生成出入口，观察居民随着路网和时刻改变行程。工程里的模型、图标、贴图生成器、人物动作、程序音效和示范地图均随源码提供。运行时不读取参考视频，也不请求网络素材。
+`Bellbrook/src` 是运行时代码。两张示范图、两种空地、画笔、照相机、居民、音色和音量设置都在同一个应用中。Three.js 负责 WebGL 2 渲染，地形、建筑、植被、人物、招牌字图和后期效果由本地代码生成。16 份压缩录音随包内嵌。游戏可从 file URL 运行，页面内容安全策略禁止向网络发起连接。
 
-## 直接游玩
+## 构建与检查
 
-发布目录中双击「铃溪谷.exe」即可。也可用支持 WebGL 2 的桌面 Chrome 或 Edge 打开「铃溪谷.html」。两个文件各自独立。操作见上一级的「游玩指南.md」，游戏右上角也有问号按钮。
-
-## 从源码构建
-
-本工程用 Node.js 24 和 npm 做过干净构建。只有开发和重新打包需要 Node.js。进入包含本文件的 Bellbrook 目录后执行以下命令。
+使用 Node.js 24、npm 和桌面 Chrome 或 Edge。在包含本文件的目录运行。使用已经准备好依赖缓存的电脑时，可把第一行换成 `npm ci --offline --no-audit --no-fund`。只有从源代码开发才需要安装依赖。
 
 ```powershell
 npm ci
+npm run check
 npm run build
 npm test
+npm run windows
 ```
 
-- `npm run build` 用 esbuild 合并 Three.js、游戏逻辑和 GLSL，并把样式和图标嵌入网页。生成的 `../铃溪谷.html` 可以直接打开。
-- `npm run windows` 重新生成网页，并调用 Windows 的 .NET Framework 4 C# 编译器，生成 `../铃溪谷.exe`。它是带内嵌资源的本地启动器，使用已安装的 Chrome 或 Edge 作为渲染环境。无需启动 HTTP 服务。
-- `npm run check` 对 JavaScript 源码做 TypeScript 静态检查。`types.d.ts` 声明着色器导入、第三方模块和全局入口。渲染及第三方运行时行为另由浏览器测试覆盖。
-- `npm test` 执行静态检查、构建和 `tests/valley.cjs`。自动测试使用隔离的离线浏览器上下文和临时下载目录，不读取日常浏览器中的进度。
-- 本机的 Chrome、Edge 会在常见 Windows 目录中自动查找。其他安装位置可通过环境变量 `BELL_BROWSER` 指向可执行文件。设置 `BELL_ECO=1` 可以在测试时取消独显优先的启动参数，让系统选择显卡。
-- 打包会覆盖同名的构建产物，保留自己的工程修改时请编辑 `src` 中的源文件。
+| 命令 | 用途 |
+| --- | --- |
+| `npm run check` | 由 TypeScript 检查 JS 和声明，并检查未使用的局部变量、参数。GLSL 在浏览器里编译验证。 |
+| `npm run build` | esbuild 合并 Three.js、逻辑、着色器、样式、图标和 MP3，输出 `../铃溪谷.html`。文件支持双击打开。 |
+| `npm test` | 再做检查和构建，运行 `tests/valley.cjs`，使用独立的 Playwright 离线浏览器，记录脚本错误、警告和外部请求。四份示范 JSON 放在工程上一层。 |
+| `npm run windows` | 重新生成 HTML，使用 Windows .NET Framework 4 C# 编译器把网页作为资源嵌入 `../铃溪谷.exe`。 |
+| `npm run gallery -- --out "../实机照片/本次取景"` | 在全新或空目录重拍 12 张照片。10 张用游戏的 4K 导出，另两张用真实鼠标悬停，在 2560 × 1440 下记录界面。加 `--preview` 以 1280 × 720 预览。 |
 
-## 导出高清动态风景
+自动化工具会在常用的 Chrome、Edge 目录中寻找浏览器，也可将环境变量 `BELL_BROWSER` 指向浏览器程序。设置 `BELL_ECO=1` 可在回归测试时取消独显优先。Windows 启动器默认使用本机 Chrome 或 Edge，在 `%LOCALAPPDATA%\Bellbrook` 单独保存网页和配置。启动器不依赖旁边的 HTML。
 
-游戏窗口内按 **P** 即可保存一张 4K PNG。另附的 `tools/postcard.cjs` 可离线录制固定镜头、无界面、无音频的 MP4。它用每秒 30 步推进场景并逐帧编码，所以渲染速度不影响成片时长。需要可用的本地浏览器和支持 libx264 的 FFmpeg。FFmpeg 可放入 PATH 或通过 `BELL_FFMPEG` 指定完整路径。
+如果要单独验证 Windows 包，可从 PowerShell 执行下面的命令。参数指向一个尚不存在的目录，避免污染游玩进度。退出码为 0 时可检查生成的 `Bellbrook.png` 和解出的 `Valley.html`。已有目录会被拒绝。
 
 ```powershell
-npm run postcard -- --scene 1 --time 9.58 --duration 20 --uhd --out "../花谷晨风.mp4"
-npm run postcard -- --scene 1 --time 16.25 --map "../溪畔花屋-演示存档.json" --duration 12 --out "../我的花屋.mp4"
+$proof = Join-Path $env:TEMP ("Bellbrook-" + [guid]::NewGuid())
+$p = Start-Process -FilePath '..\铃溪谷.exe' -ArgumentList ('--check "' + $proof + '"') -WindowStyle Hidden -Wait -PassThru
+$p.ExitCode
+(Get-FileHash "$proof\Valley.html").Hash -eq (Get-FileHash '..\铃溪谷.html').Hash
 ```
 
-| 参数 | 含义 |
+## 离线影像和立体声
+
+游戏内 **P** 保存无界面 3840 × 2160 PNG，支持漫步、天气和自选机位。视频由 `tools/postcard.cjs` 在临时离线上下文中以每秒 30 步推进。需要本地浏览器、支持 libx264 的 FFmpeg，录音还需 AAC 编码器。FFmpeg 可放入 PATH 或通过 `BELL_FFMPEG` 指定完整路径。
+
+```powershell
+npm run postcard -- --theme valley --weather clear --scene 1 --duration 20 --uhd --audio --out "../山谷晨光.mp4"
+npm run postcard -- --theme harukawa --weather rain --scene 4 --duration 20 --uhd --audio --out "../晴川町雨夜.mp4"
+npm run postcard -- --map "../溪畔花屋-演示存档.json" --time 16.25 --weather mist --duration 12 --out "../我的花屋.mp4"
+```
+
+| 参数 | 说明 |
 | --- | --- |
-| `--scene 1` 至 `--scene 4` | 晨光山谷、花下茶叙、落日石桥、小镇夜灯。后面三个镜头按示范村的布局取景。 |
-| `--time` | 以小时指定光照时刻，范围 0 到 24。例如 16.5 对应下午四点半。 |
-| `--map` | 从游戏导出的 JSON。省略时使用示范村。 |
+| `--theme` | 内置的 `valley` 或 `harukawa`。两者省略时使用花谷。 |
+| `--map` | 从游戏导出的 JSON，自带主题，和 `--theme` 二选一。 |
+| `--scene` | 1 至 4，按各主题的预设顺序。镜头 1 取全景。其余机位按示范图布局设计。 |
+| `--time` | 光照小时数，0 至 24，可用小数覆盖预设。 |
+| `--weather` | `clear` 晴，`mist` 薄雾，`rain` 微雨。默认使用地图天气。 |
 | `--duration` | 1 至 600 秒，默认 20。 |
-| `--uhd` | 3840 × 2160。省略时为 1920 × 1080。 |
-| `--out` | 输出 MP4。工具会保留已存在的同名文件并提示另选名称。 |
+| `--uhd` | 3840 × 2160，省略时 1920 × 1080。 |
+| `--audio` | 在 OfflineAudioContext 中按游戏时钟渲染主题音乐和环境，输出 32 kHz 双声道 AAC。默认导出静音影片。 |
+| `--out` | 指定一个尚不存在的 MP4 文件。 |
 
-影片记录一段连续的村庄生活。居民和船只在结尾不会被倒放或复位，直接循环时会有切点。若要增加镜头轨迹，可以在逐帧调用 `bell.tick(dt)` 之前更新 `bell.aim` 的目标点、距离、俯仰和水平角。输出不会更改系统壁纸设置。
+声音在导出时使用新上下文的默认混音。每段只做一次整体增益调整，并淡入淡出。画面记录连续活动，片尾没有将行人、船只或电车复位，循环播放会有切点。工具不会修改系统壁纸。
 
-## 工程索引
+## 源码索引
 
-| 文件 | 主要职责 |
+| 子系统 | 入口 |
 | --- | --- |
-| `src/main.js`、`editor.js`、`world.js` | 运行循环、世界状态、手势、建模预览、动画、存档与撤销重做。 |
-| `src/game.html`、`game.css`、`icons.js`、`ui.js`、`gizmos.js` | 中文界面、圆形画笔、屏幕投影轮廓、取景和 4K 导出。 |
-| `src/valley.js`、`garden.js`、`air.js` | 地形数据、示范村、河流和瀑布、近景花草、实例化远林、落英和夜萤。 |
-| `src/mesh.js`、`houses.js`、`furniture.js`、`roads.js` | 几何批次、砌石地基、斜屋顶与圆塔、窗台和藤架、茶座、拱门、石阶、桥与码头。 |
-| `src/life.js`、`footing.js`、`people.js` | 路网寻路、门口和座位之间的地面绕行、座位占用、归家、让路、表情和划船动作。 |
-| `src/render.js`、`*.glsl` | 日夜光照、阴影、倒影、水纹、材质、环境遮蔽、柔光和景深。 |
-| `src/sound.js` | Web Audio 合成的落笔与收笔声、铃音、流水和林鸟。 |
-| `build.mjs`、`windows.mjs`、`Bellbrook.cs` | 生成单文件网页与离线 Windows 启动器。 |
+| 编辑与状态 | `main.js`、`editor.js`、`world.js`、`valley.js`、`themes.js`、`harukawa.js` |
+| 操作界面、投影和拾取 | `game.html`、`game.css`、`icons.js`、`ui.js`、`gizmos.js`、`picker.js`、`eraser.js` |
+| 建筑与街景 | `mesh.js`、`houses.js`、`joinery.js`、`furniture.js`、`landmarks.js`、`city.js`、`lettering.js`、`cityline.js`、`street.js` |
+| 曲墙、路面、阶梯与桥梁 | `walls.js`、`roads.js`、`streetscape.js`、`treads.js` |
+| 生命与漫步 | `life.js`、`footing.js`、`spacing.js`、`people.js`、`wildlife.js`、`walk.js` |
+| 地表、气象与渲染 | `garden.js`、`air.js`、`weather.js`、`render.js`、`*.glsl` |
+| 环境与乐器 | `sound.js`、`samples.js`、`mixer.js`、`acoustics.js`、`ambience.js`、`score.js`、`audio/*.mp3` |
+| 构建和录制 | `build.mjs`、`windows.mjs`、`Bellbrook.cs`、`tools/gallery.cjs`、`tools/postcard.cjs`、`tools/soundtrack.cjs` |
 
-## 设计边界
+## 存档和边界
 
-- 操作坐标连续。地形在 60 × 60 的局部世界里使用 385 × 385 个高度采样点，远处山林用于构图。房屋尺寸连续变化，瓦片、窗和砖的数量按实际尺寸重新排布。
-- 小路与独立石墙的交叉口形成真实可通行的拱洞，篱笆在路口留出缺口。封闭房屋保留主体和入口。建筑允许重叠组合，接缝和过陡坡面没有完整的物理碰撞求解。
-- 居民使用路网与局部 A* 绕行，最多 32 名陆上角色，小船最多 3 艘。水道会检查宽度、深度和连通长度。完全孤立的住宅可能需要玩家补路或架桥。
-- 本地存档包含版本、地图、笔触及光照时刻，临时动画、历史和人物进度不随 JSON 保存。浏览器存储键为 `bellbrook.v1.valley`。
-- Three.js 使用 MIT 许可，许可文本见 `THREE-LICENSE.txt`，也随网页嵌入。
+- 旧的 `bellbrook.v1.valley` 与旧 JSON 继续使用。没有 `theme` 时读取为 `valley`。新世界用 `harukawa`，旧式两点墙和新曲线墙都能载入。三轨音量单独保存在 `bellbrook.mix`。切换地图会更新当前自动存档，可撤销，长期留存用 JSON。
+- 人物姿态、行走进度、镜头和 56 步撤销记录属于运行会话。房屋、门窗微调、路径、地形笔触、天气与光照写入世界数据。
+- 60 × 60 的局部世界有 385 × 385 个高度采样点，造景使用连续坐标。远山、楼群和远处电车属于背景。轻盈模式降低内部渲染尺寸、植被密度和部分渲染开销。极端密度、陡坡或大面积相互覆盖可能出现裁切和绕行失败。独立墙可以开拱，密闭建筑需要可达的门。
+- 最多 32 名地面角色和 3 艘小船。居民使用路网、局部绕行和错身，脚部在路面几何上采样。水道须满足宽、深、长与桥下净空条件。孤立区域可能需要补路。
+
+Three.js 的 MIT 许可见 [THREE-LICENSE.txt](THREE-LICENSE.txt)，音色录音出处和改编见 [AUDIO_SOURCES.md](AUDIO_SOURCES.md)。
