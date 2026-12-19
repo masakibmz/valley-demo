@@ -202,10 +202,10 @@ export class Editor {
     this.walking = null
     this.eraser = new Eraser(this)
     this.air = new Air(this.garden)
-    this.audio = new Music(loadSetting('sound', true))
+    this.audio = new Music(loadSetting('sound', true), loadSetting('mix', null))
     this.garden.onArch = (p) => {
       this.air.burst(p, 0xffce6d, 18, 0.48)
-      this.audio.ping('arch', true)
+      this.audio.seal(this.audio.panAt(this.project(p).x, innerWidth))
     }
     this.tool = ''
     this.modes = Object.fromEntries(Object.entries(modes).map(([k, m]) => [k, m[0]]))
@@ -582,8 +582,7 @@ export class Editor {
     )
       return
     if (this.life.greet(target)) {
-      this.audio.tone(783.991, 0.096, 0.366, 0, 1.021)
-      this.audio.tone(1046.5, 0.077, 0.517, 0.082, 1.024)
+      this.audio.ping('greet', true)
     }
   }
   focus(x, y) {
@@ -602,6 +601,7 @@ export class Editor {
   listen() {
     const el = this.canvas
     window.addEventListener('pointerdown', () => this.audio.open(), { capture: true })
+    window.addEventListener('keydown', () => this.audio.open(), { capture: true })
     el.addEventListener('contextmenu', (e) => e.preventDefault())
     el.addEventListener('pointerdown', (e) => this.down(e))
     el.addEventListener('pointermove', (e) => this.move(e))
@@ -739,6 +739,7 @@ export class Editor {
     const x = e.clientX,
       y = e.clientY
     this.pointer = { x, y, in: true }
+    this.audio.pointer(x, y, innerWidth, e.timeStamp, true)
     const pan = e.button === 1 || this.keys.has('Space') || (e.button === 2 && e.shiftKey)
     const orbit = e.button === 2 || !this.tool || this.tool === 'time' || this.ui?.hidden
     this.finishStroke()
@@ -860,7 +861,7 @@ export class Editor {
       this.eraser.start(g, x, y)
       return
     }
-    this.audio.ping(g.mode)
+    this.audio.ping(g.mode, false, g.o || g.items?.at(-1))
   }
   move(e) {
     const x = e.clientX,
@@ -868,6 +869,7 @@ export class Editor {
       g = this.gesture
     this.pointer = { x, y, in: true }
     if (!g || e.pointerId !== g.id) return
+    this.audio.pointer(x, y, innerWidth, e.timeStamp)
     const dx = x - g.lastX,
       dy = y - g.lastY
     if (this.walking && (g.kind === 'pan' || g.kind === 'orbit')) {
@@ -935,7 +937,7 @@ export class Editor {
       this.field.mark(pos.x, pos.z, radius, (j) => g.active.add(j))
       g.last.copy(pos)
       g.lastAt = now
-      this.audio.ping(g.mode)
+      this.audio.ping(g.mode, false, g.o || g.items?.at(-1))
       if (i === n)
         this.air.burst(
           pos,
@@ -1001,7 +1003,7 @@ export class Editor {
     g.items.push(o)
     this.garden.refreshItem(o, 'trees', null, 1)
     this.air.burst(p, small ? 0xffd17e : g.mode === 'cherry' ? 0xffb8ca : 0xb7e881, 14, 0.58 * g.size)
-    this.audio.ping(g.mode)
+    this.audio.ping(g.mode, false, g.o || g.items?.at(-1))
   }
   supportPreview(g) {
     const obj = g.preview,
@@ -1099,7 +1101,7 @@ export class Editor {
     m.position.set(o.x, this.garden.sample(o), o.z)
     m.rotation.y = o.a
     this.supportPreview(g)
-    this.audio.ping(g.mode)
+    this.audio.ping(g.mode, false, g.o || g.items?.at(-1))
   }
   process(g, finish = false) {
     if (!g || !g.start) return
@@ -1155,7 +1157,7 @@ export class Editor {
         }
       }
       if (d > 0.193) {
-        this.audio.ping(g.mode)
+        this.audio.ping(g.mode, false, g.o || g.items?.at(-1))
         this.air.burst(p, 0xf6d193, 4, 0.218)
       }
     }
@@ -1230,7 +1232,7 @@ export class Editor {
             0.224
           )
           this.ui?.toast(fittingNames[style] + ' · 再点墙面换样式', 1290)
-          this.audio.ping('house', true)
+          this.audio.ping(g.o.type, true, g.o)
           this.record(g.before)
           return
         }
@@ -1244,7 +1246,7 @@ export class Editor {
           this.garden.retile(g.o)
           this.air.burst(v(g.o.x, this.garden.sample(g.o) + g.o.h + 0.75, g.o.z), 0xffe7aa, 25, g.o.w * 0.5)
           this.record(g.before)
-          this.audio.ping('arch', true)
+          this.audio.ping('tiling', true, g.o)
           return
         }
         this.garden.drop(g.o.id)
@@ -1258,7 +1260,11 @@ export class Editor {
     this.garden.rebuild(this.map, false, change, quick ? 1 : 2, !!g.original)
     if (this.settle) this.settle.to = this.field.h.slice()
     this.record(g.before)
-    this.audio.ping(g.mode, true)
+    this.audio.ping(g.mode, true, change)
+    if (g.kind === 'road' && isPath(g.mode)) {
+      const steps = this.garden.paths.find((p) => p.id === g.o.id)?.stairs.length
+      if (steps) this.audio.treads(steps)
+    }
     this.air.burst(pointer, g.mode === 'water' ? 0x89d6f8 : 0xffe7ac, 11, 0.41)
   }
   cancel() {
@@ -1340,7 +1346,7 @@ export class Editor {
     this.ui?.handles.update()
     this.garden.tick(this.simTime, dt)
     this.air.tick(this.simTime, dt)
-    this.audio.tick(dt, this.map.hour, this.cur.target, this.garden.falls)
+    this.audio.tick(this.garden, this.cur)
     this.art.render(this.simTime, movement)
   }
 }

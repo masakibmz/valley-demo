@@ -1151,6 +1151,194 @@ async function run() {
     )
     assert.equal((await stats()).gl, 0)
     console.log('v2 · world undo, city colour, window, erase, rain 4K, JSON and legacy storage passed')
+    // The real mixer must decode from the file bundle and survive a fresh load.
+    await action('menu')
+    const engine = await page.evaluate(async () => {
+      const m = bell.audio
+      await m.ready
+      const b = m.mix.reverb.buffer
+      return {
+        failed: m.mix.samples.failed,
+        decoded: m.mix.samples.buffers.size,
+        stereo: b.numberOfChannels,
+        duration: b.duration,
+        hrtf: m.mix.beds.brook.pan instanceof StereoPannerNode,
+        channels: Object.keys(m.mix.bus),
+        spatial: m.mix.beds.brook.loop.buffer.numberOfChannels,
+      }
+    })
+    assert.deepEqual(engine.failed, [])
+    assert.ok(
+      engine.decoded === 16 &&
+        engine.stereo === 2 &&
+        engine.duration > 0.6 &&
+        engine.duration < 1.4 &&
+        engine.hrtf &&
+        engine.spatial === 2
+    )
+    assert.deepEqual(engine.channels, ['music', 'effects', 'ambience'])
+    const testLevels = { music: 0.38, effects: 0.81, ambience: 0.56 }
+    for (const [key, amount] of Object.entries(testLevels))
+      await set('level-' + key, Math.round(amount * 100))
+    await page.waitForTimeout(190)
+    const channels = await page.evaluate(() => Object.values(bell.audio.mix.bus).map((g) => g.gain.value))
+    assert.ok(channels[0] < channels[2] && channels[2] < channels[1])
+    await press('m')
+    await page.waitForFunction(() => !bell.audio.enabled && bell.audio.master.gain.value < 0.01)
+    await page.reload()
+    await ready()
+    assert.deepEqual(await page.evaluate(() => [bell.audio.enabled, bell.audio.levels]), [
+      false,
+      testLevels,
+    ])
+    await press('m')
+    await page.waitForFunction(() => bell.audio?.mix?.samples?.loaded && bell.audio.ctx.state === 'running')
+    const ear = await page.evaluate(async () => {
+      const e = bell,
+        a = e.audio
+      e.showWorld('valley')
+      e.snap(0, true, true)
+      const g = e.garden,
+        f = g.falls[0]
+      const sound = (yaw, distance) => {
+        a.landscape.update(g, { yaw, distance, target: { x: f.x - 3.348, z: f.z } }, true)
+        return { ...a.landscape.field }
+      }
+      const left = sound(Math.PI, 5),
+        right = sound(0, 5),
+        far = sound(0, 55)
+      e.showWorld('harukawa', true)
+      e.setWeather('rain')
+      a.tick(g, e.cur)
+      a.landscape.update(g, e.cur, true)
+      return {
+        left: left.fallX,
+        right: right.fallX,
+        near: right.close,
+        far: far.close,
+        silent: a.landscape.field.river,
+        theme: a.theme,
+        playing: a.mix.beds.rain.loop.loop,
+        period: a.period,
+      }
+    })
+    assert.ok(
+      ear.left < -0.85 &&
+        ear.right > 0.85 &&
+        ear.near > ear.far &&
+        ear.silent === 0 &&
+        ear.theme === 'harukawa' &&
+        ear.playing,
+      JSON.stringify(ear)
+    )
+    await page.waitForFunction(() => bell.audio.mix.beds.rain.gain.gain.value > 0.03)
+    await page.waitForFunction(() => bell.audio.lastPhrase?.theme === 'harukawa')
+    await page.evaluate(() => bell.setDay(22.4))
+    await page.waitForFunction(() => bell.audio.lastPhrase?.phase === 'night')
+    await page.evaluate(() => bell.setWeather('clear'))
+    await page.waitForFunction(() => bell.audio.mix.beds.rain.gain.gain.value < 0.027)
+    // Offline render exercises the instrument envelopes and collision impulses,
+    // including the silent gap. Measure the waveform, not just node presence.
+    const soundProof = await page.evaluate(async () => {
+      const sr = 32000,
+        ctx = new OfflineAudioContext(2, 25 * sr, sr)
+      const m = new bell.audio.constructor(true)
+      m.attach(ctx)
+      await m.ready
+      const repertoire = []
+      m.level('music', 0)
+      for (const id of ['valley', 'harukawa'])
+        for (const hour of [11, 17.87, 21.4]) {
+          for (let i = 0; i < 8; i++) {
+            const p = m.perform(id, hour, 0)
+            if (
+              p.notes.length < 2 ||
+              p.notes.length > 4 ||
+              p.rest < 6 ||
+              p.rest > 15 ||
+              p.duration < p.notes.at(-1).time + p.release + 6
+            )
+              throw Error('Invalid music phrase')
+            repertoire.push(p.voice)
+          }
+        }
+      m.steps.clear()
+      m.level('music', 0.61)
+      m.pointer(122, 201, 1200, 100, true)
+      m.ping('house', true, { w: 1.8, h: 2.3 })
+      const small = { ...m.lastHit }
+      m.pointer(376, 201, 1200, 121)
+      m.ping('hill', true)
+      const fast = { ...m.lastHit }
+      m.pointer(128, 201, 1200, 500, true)
+      m.ping('office', true, { w: 4.8, h: 8.7 })
+      const large = { ...m.lastHit }
+      m.cue('stone', 0.875, 0.561, 0.87, 0.916)
+      m.cue('water', 1.512, 0.413, 0.071, 1)
+      m.cue('leaf', 2.175, 0.438, 0.184, 1.143)
+      m.seal(-0.38, 2.85)
+      const p = m.perform('valley', 10.45, 4.871)
+      const next = 4.871 + p.duration
+      m.perform('harukawa', 10.45, next)
+      const buffer = await ctx.startRendering()
+      const l = buffer.getChannelData(0),
+        r = buffer.getChannelData(1)
+      function measure(start, end) {
+        let a = 0,
+          b = 0,
+          peak = 0,
+          width = 0
+        for (let i = Math.floor(start * sr); i < Math.min(l.length, end * sr); i++) {
+          if (!Number.isFinite(l[i] + r[i])) throw Error('Audio overflow')
+          peak = Math.max(peak, Math.abs(l[i]), Math.abs(r[i]))
+          a += l[i] * l[i]
+          b += r[i] * r[i]
+          width += (l[i] - r[i]) ** 2
+        }
+        return { a, b, peak, width }
+      }
+      return {
+        instruments: [...new Set(repertoire)].sort(),
+        pitch: [small.rate, large.rate],
+        force: [small.gain, fast.gain],
+        left: measure(0, 0.43),
+        right: measure(0.873, 1.183),
+        water: measure(1.51, 1.88).peak,
+        foliage: measure(2.17, 2.61).peak,
+        arch: measure(2.849, 4.021).peak,
+        music: measure(4.9, 7.7),
+        quiet: measure(next - 2.9, next - 0.06).peak,
+        city: measure(next, next + 2.23),
+        peak: measure(0, 25).peak,
+      }
+    })
+    assert.deepEqual(soundProof.instruments, ['electric', 'felt', 'harp', 'nylon'])
+    assert.ok(
+      soundProof.left.a > soundProof.left.b * 2 && soundProof.right.b > soundProof.right.a * 2,
+      JSON.stringify(soundProof)
+    )
+    assert.ok(soundProof.pitch[0] > soundProof.pitch[1] && soundProof.force[0] < soundProof.force[1])
+    assert.ok(
+      Math.min(
+        soundProof.water,
+        soundProof.foliage,
+        soundProof.arch,
+        soundProof.city.peak,
+        soundProof.music.peak
+      ) > 0.008
+    )
+    assert.ok(
+      soundProof.music.width > 0 &&
+        soundProof.city.width > 0 &&
+        soundProof.quiet < 0.0001 &&
+        soundProof.peak < 0.94
+    )
+    console.log(
+      'v2 · stereo Foley, six scores, spatial falls, rain, saved mixer and actual silence',
+      engine,
+      ear,
+      soundProof
+    )
     assert.equal(problems.length, 0, problems.slice(0, 3).join('\n'))
     console.log('PASS · offline, mouse, brushes, animation, village life, save/load, 4K, WebGL')
   } finally {

@@ -1,6 +1,7 @@
 import { themes, walls, isBuilding, isPath } from './themes'
 
 import { labels, tools, saveText, setting } from './editor'
+import { channels } from './mixer'
 import { weatherNames } from './weather'
 import { icon } from './icons'
 import { Handles } from './gizmos'
@@ -90,6 +91,13 @@ export class Interface {
     })
     this.root.addEventListener('input', (e) => {
       if (!(e.target instanceof HTMLInputElement)) return
+      if (e.target.dataset.channel) {
+        const name = e.target.dataset.channel
+        editor.audio.level(name, Number(e.target.value) / 100)
+        this.$('#read-' + name).textContent = e.target.value + '%'
+        setting('mix', editor.audio.levels)
+        return
+      }
       if (e.target.id === 'radius') {
         editor.sizes[editor.tool] = Number(e.target.value)
         this.$('#radiusValue').textContent = Number(e.target.value).toFixed(1)
@@ -109,6 +117,7 @@ export class Interface {
     })
     this.root.addEventListener('change', (e) => {
       if (!(e.target instanceof HTMLInputElement)) return
+      if (e.target.dataset.channel === 'effects') editor.audio.ping('ui', true)
       if (e.target.id === 'hours') editor.save()
       if (e.target.id === 'loadfile') {
         editor.import(e.target.files[0])
@@ -299,6 +308,7 @@ export class Interface {
     const on = this.editor.audio.enabled
     this.$('[data-act="audio"]').innerHTML = icon(on ? 'audio' : 'mute')
     this.$('[data-act="audio"]').setAttribute('aria-pressed', on)
+    if (this.$('#muteFlag')) this.$('#muteFlag').textContent = on ? 'M　静音' : 'M　取消静音'
   }
   sound() {
     const e = this.editor
@@ -333,6 +343,13 @@ export class Interface {
    <p class="quiet">自动保存在本机。切换地图后可撤销，长期保留作品请导出存档。</p>
    <div class="fileops">${button('save', '导出存档')}${button('load', '载入存档')}</div>
    ${line()}<label>画质</label><div class="choices">${names.map((name, i) => `<button class="option ${i === this.quality ? 'on' : ''}" data-act="quality" data-index="${i}">${name}</button>`).join('')}</div>
+   ${line()}<div class="mixTitle"><b>声音</b><button id="muteFlag" data-act="silence">${e.audio.enabled ? 'M　静音' : 'M　取消静音'}</button></div>
+   <div class="mixers">${Object.entries(channels)
+     .map(([name, title]) => {
+       const v = Math.round(100 * e.audio.levels[name])
+       return `<label for="level-${name}"><span>${title}</span><input type="range" min="0" max="100" step="1" data-channel="${name}" id="level-${name}" aria-label="${title}音量" value="${v}"><output id="read-${name}">${v}%</output></label>`
+     })
+     .join('')}</div>
    ${button('full', '切换全屏', 'full')}`
     if (kind === 'photo')
       content = `
@@ -413,6 +430,7 @@ export class Interface {
         this.closePanel()
         e.use('time')
         break
+      case 'silence':
       case 'audio':
         this.sound()
         break

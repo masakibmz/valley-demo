@@ -1,222 +1,251 @@
-// Short, original plucked tones. All sound is synthesised on first interaction, offline.
-import { rng } from './math'
-const pitches = [261.626, 293.665, 329.628, 391.996, 440, 523.251, 587.33, 659.255, 783.991, 880, 1046.5]
+import { clamp, max, min, rng, lerp } from './math'
+import { Mixer, mixSettings } from './mixer'
+import { phrase, phaseAt } from './score'
+import { Ambience } from './ambience'
+import { isBuilding, trees } from './themes'
+
+const wood = ['tea', 'bench', 'lamp', 'signpost', 'cart', 'stall', 'bamboo', 'fence', 'bus', 'pole']
+const stone = [
+  'wall',
+  'path',
+  'paving',
+  'plaza',
+  'stairs',
+  'well',
+  'tower',
+  'office',
+  'apartment',
+  'arcade',
+]
+const metal = ['vending', 'post', 'bicycle', 'streetlamp']
+
+function material(type, city) {
+  if (type === 'hill' || type === 'terrace' || type === 'flat') return 'earth'
+  if (type === 'water' || type === 'cascade' || type === 'shore') return 'water'
+  if (type === 'meadow' || trees.includes(type)) return 'leaf'
+  if (metal.includes(type) || (city && type === 'fence')) return 'metal'
+  if (stone.includes(type) || type === 'tiling') return 'stone'
+  if (wood.includes(type) || isBuilding(type)) return 'wood'
+  return 'cloth'
+}
+export function dynamics(size, speed) {
+  const mass = clamp(Math.log2(max(0.28, size)) * 0.331, -0.41, 1.314)
+  return {
+    rate: clamp(1.057 - 0.294 * mass + 0.122 * speed, 0.674, 1.356),
+    gain: (0.841 + 0.181 * mass) * (0.863 + 0.519 * speed),
+  }
+}
+
 export class Music {
-  constructor(enabled = true) {
+  constructor(enabled = true, saved = null) {
     this.enabled = enabled
-    this.random = rng(12344)
-    this.last = -1
-    this.note = 0
-    this.ambient = 1.74
-    this.tickTime = 0
-    this.voice = rng(607)
-    this.nextSound = 0
+    this.levels = mixSettings(saved)
+    this.random = rng(52383)
+    this.voice = rng(309239)
+    this.speed = 0
+    this.pan = 0
+    this.lastMove = 0
+    this.times = new Map()
+    this.steps = new Map()
+    this.lastArch = -10
+    this.theme = 'valley'
+    this.period = ''
+    this.nextPhrase = Infinity
+  }
+  // A context is created only by the first gesture. The same graph is used by
+  // OfflineAudioContext in the regression suite and the sound proofs.
+  attach(c) {
+    this.ctx = c
+    this.mix = new Mixer(c, this.levels)
+    this.master = this.mix.master
+    this.landscape = new Ambience(this.mix)
+    this.ready = this.mix.ready
+    this.master.gain.value = this.enabled ? 0.831 : 0
   }
   open() {
     if (!this.enabled) return
-    if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {})
-      return
-    }
-    const Context = window.AudioContext || window.webkitAudioContext
-    if (!Context) return
-    try {
-      const c = (this.ctx = new Context()),
-        mix = (this.master = c.createGain())
-      mix.gain.value = 0.478
-      mix.connect(c.destination)
-      const delay = c.createDelay(1)
-      delay.delayTime.value = 0.243
-      const wet = c.createGain()
-      wet.gain.value = 0.126
-      const damp = c.createBiquadFilter()
-      damp.type = 'lowpass'
-      damp.frequency.value = 2900
-      this.echo = delay
-      delay.connect(damp)
-      damp.connect(wet)
-      wet.connect(mix)
-      wet.connect(delay)
-      const buf = (this.static = c.createBuffer(1, c.sampleRate * 3, c.sampleRate))
-      const data = buf.getChannelData(0)
-      for (let j = 0; j < data.length; j++) data[j] = this.random(-1, 1)
-      const loop = c.createBufferSource()
-      loop.buffer = buf
-      loop.loop = true
-      const bed = (type, hz, level, rate, depth) => {
-        const band = c.createBiquadFilter()
-        band.type = type
-        band.frequency.value = hz
-        band.Q.value = 0.584
-        const amp = c.createGain()
-        amp.gain.value = level
-        const drift = c.createOscillator(),
-          depthGain = c.createGain()
-        drift.frequency.value = rate
-        depthGain.gain.value = depth
-        drift.connect(depthGain)
-        depthGain.connect(band.frequency)
-        loop.connect(band)
-        band.connect(amp)
-        amp.connect(mix)
-        drift.start()
-        return amp.gain
+    if (!this.ctx) {
+      const Context = window.AudioContext || window.webkitAudioContext
+      if (!Context) return
+      let c
+      try {
+        c = new Context({ latencyHint: 'interactive' })
+      } catch {
+        this.enabled = false
+        return
       }
-      this.brook = bed('bandpass', 937, 0.0061, 0.209, 159)
-      this.rustle = bed('lowpass', 346, 0.014, 0.089, 172)
-      loop.start()
-    } catch (e) {
-      this.enabled = false
+      this.attach(c)
     }
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {})
   }
   set(value) {
     this.enabled = value
     if (value) this.open()
-    if (this.ctx) this.master.gain.setTargetAtTime(value ? 0.478 : 0, this.ctx.currentTime, 0.048)
+    if (this.mix) {
+      this.mix.quiet(value)
+      if (!value) this.mix.fade('music')
+      if (value) this.nextPhrase = this.ctx.currentTime + 1.618
+    }
   }
-  /** @param {OscillatorType} [shape] */
-  tone(freq, gain = 0.153, len = 0.448, wait = 0, slide = 1, shape = 'sine') {
-    const c = this.ctx
-    if (!c || !this.enabled) return
-    const o = c.createOscillator(),
-      g = c.createGain(),
-      start = c.currentTime + wait
-    o.type = shape
-    o.frequency.setValueAtTime(freq, start)
-    o.frequency.exponentialRampToValueAtTime(freq * slide, start + len * 0.69)
-    g.gain.setValueAtTime(0.0001, start)
-    g.gain.exponentialRampToValueAtTime(gain, start + 0.009)
-    g.gain.exponentialRampToValueAtTime(0.0001, start + len)
-    o.connect(g)
-    g.connect(this.master)
-    g.connect(this.echo)
-    o.start(start)
-    o.stop(start + len + 0.015)
+  level(channel, value) {
+    if (!Object.hasOwn(this.levels, channel) || !Number.isFinite(value)) return
+    const old = this.levels[channel]
+    this.levels[channel] = clamp(value)
+    this.mix?.change(channel, this.levels[channel])
+    if (channel === 'music' && value > 0 && old === 0 && this.ctx)
+      this.nextPhrase = this.ctx.currentTime + 0.211
   }
-  dust(freq, level = 0.092, len = 0.153) {
-    if (!this.ctx || !this.enabled) return
-    const c = this.ctx,
-      src = c.createBufferSource(),
-      f = c.createBiquadFilter(),
-      g = c.createGain(),
-      t = c.currentTime
-    src.buffer = this.static
-    f.type = 'bandpass'
-    f.frequency.value = freq
-    f.Q.value = 0.77
-    g.gain.setValueAtTime(0.0001, t)
-    g.gain.linearRampToValueAtTime(level, t + 0.026)
-    g.gain.exponentialRampToValueAtTime(0.0001, t + len)
-    src.connect(f)
-    f.connect(g)
-    g.connect(this.master)
-    src.start(t, this.random(0.01, 1.63))
-    src.stop(t + len + 0.02)
+  pointer(x, y, width, time, reset = false) {
+    this.pan = clamp(((x / max(1, width)) * 2 - 1) * 0.889, -0.918, 0.918)
+    const dt = time - this.lastMove
+    if (reset || dt > 317 || !Number.isFinite(this.lastX)) this.speed = 0
+    else {
+      const delta = Math.hypot(x - this.lastX, y - this.lastY)
+      const v = clamp((((delta / max(6, dt)) * 1280) / max(width, 600)) * 0.811)
+      this.speed = lerp(this.speed, v, 0.414)
+    }
+    this.lastX = x
+    this.lastY = y
+    this.lastMove = time
   }
-  chirp(pitch, wait, soft = 0.015) {
-    const c = this.ctx,
-      start = c.currentTime + wait
-    const voice = c.createOscillator(),
-      gain = c.createGain()
-    voice.frequency.setValueAtTime(pitch, start)
-    voice.frequency.exponentialRampToValueAtTime(pitch * 1.42, start + 0.034)
-    voice.frequency.exponentialRampToValueAtTime(pitch * 0.878, start + 0.125)
-    gain.gain.setValueAtTime(0.0001, start)
-    gain.gain.exponentialRampToValueAtTime(soft, start + 0.019)
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.151)
-    voice.connect(gain)
-    gain.connect(this.master)
-    gain.connect(this.echo)
-    voice.start(start)
-    voice.stop(start + 0.18)
+  panAt(x, width) {
+    return clamp(((x / max(1, width)) * 2 - 1) * 0.889, -0.918, 0.918)
   }
-  demolish(material, size = 1) {
-    if (!this.ctx || !this.enabled) return
-    const f = material === 'leaf' ? 3600 : material === 'wood' ? 657 : 1131
-    this.dust(f / Math.max(0.9, size * 0.56), 0.212, 0.216)
-    this.dust(f * 2.21, 0.119, 0.156)
-    if (material === 'stone') this.dust(277, 0.303, 0.31)
+  cue(kind, t, level, pan, rate) {
+    const r = this.random
+    this.mix.contact(kind, t, level, pan, rate * r(0.917, 1.086), r.int(0, 5))
   }
-  ping(type = 'ui', end = false) {
-    if (!this.ctx || !this.enabled) return
+  demolish(kind, size = 1, pan = this.pan) {
+    if (!this.enabled || !this.ctx || !this.levels.effects) return
     const t = this.ctx.currentTime
-    const flowing = ['water', 'cascade', 'hill', 'flat'].includes(type)
-    if (!end && t - this.last < (flowing ? 0.143 : type === 'ui' ? 0.113 : 0.104)) return
-    this.last = t
-    const f = pitches[[2, 3, 4, 5, 4, 6, 5, 3, 1][this.note++ % 9]]
-    if (type === 'arch') {
-      for (const [j, n] of [523.251, 659.255, 783.991, 1046.5].entries())
-        this.tone(n, 0.068, 0.423, 0.086 * j)
-      this.dust(432, 0.109, 0.22)
+    if (t < (this.times.get('remove') ?? 0)) return
+    this.times.set('remove', t + 0.052)
+    const r = this.random,
+      { rate, gain } = dynamics(size, this.speed)
+    this.lastHit = { kind, pan, size, speed: this.speed, rate, gain, remove: true }
+    if (kind === 'leaf') {
+      this.cue('leaf', t, 0.49 * gain, pan, 1.267 * rate)
+      this.cue('leaf', t + 0.093, 0.326 * gain, pan, 0.76 * rate)
       return
     }
-    if (type === 'ui') {
-      this.tone(659.255, 0.072, 0.209, 0, 1.158)
-      this.tone(987.77, 0.031, 0.319, 0.037)
-      return
-    }
-    if (type === 'erase') {
-      this.dust(1133, 0.143, 0.389)
-      this.tone(472, 0.121, 0.234, 0, 0.55)
-      return
-    }
-    if (type === 'water' || type === 'cascade') {
-      this.dust(1510, 0.087, 0.293)
-      this.tone(f * 0.956, 0.086, 0.181, 0, 1.673)
-      this.tone(f * 1.847, 0.03, 0.239, 0.041, 1.185)
-    } else if (type === 'hill' || type === 'flat') {
-      this.dust(322, 0.332, 0.247)
-      this.tone(f * 0.398, 0.184, 0.221, 0, 0.745, 'triangle')
-    } else if (['pine', 'cherry', 'maple', 'lime', 'flowers', 'sage'].includes(type)) {
-      this.dust(3496, 0.06, 0.326)
-      this.tone(f * 1.51, 0.084, 0.448, 0, 1.016)
-      this.tone(f * 2.014, 0.031, 0.49, 0.054)
-    } else if (type === 'path' || type === 'wall' || type === 'fence') {
-      this.dust(599, 0.184, 0.127)
-      this.tone(f * 0.76, 0.126, 0.144, 0, 0.681, 'triangle')
-    } else {
-      this.tone(f * 0.5, 0.174, 0.224, 0, 0.774, 'triangle')
-      this.tone(f, 0.132, 0.362, 0.053)
-      this.dust(1293, 0.113, 0.227)
-    }
-    if (end) {
-      this.tone(f * 1.5, 0.089, 0.58, 0.061)
-      this.tone(f * 2, 0.046, 0.674, 0.113)
-    }
-  }
-  tick(dt, hour, listener = null, falls = null) {
-    if (!this.ctx || !this.enabled) return
-    const c = this.ctx
-    this.tickTime += dt
-    if (this.tickTime >= this.nextSound) {
-      let near = 0
-      if (listener && falls)
-        for (const p of falls) {
-          const d = Math.hypot(p.x - listener.x, p.z - listener.z)
-          near = Math.max(near, 1 / (1 + 0.033 * d * d))
-        }
-      this.nextSound = this.tickTime + 0.166
-      this.brook.setTargetAtTime(0.0037 + 0.031 * near, c.currentTime, 0.418)
-      this.rustle.setTargetAtTime(
-        0.014 + 0.004 * Math.sin(this.tickTime * 0.82) + 0.016 * near,
-        c.currentTime,
-        0.507
+    this.cue('dust', t + 0.014, 0.239 * gain, pan, 0.917 * rate)
+    const n = kind === 'stone' ? 5 : 3
+    for (let j = 0; j < n; j++) {
+      const i = j / (n - 1)
+      this.cue(
+        kind,
+        t + 0.012 + 0.261 * i * i,
+        (0.482 - 0.316 * i) * gain,
+        pan + r(-0.073, 0.073),
+        rate * (1.22 - 0.473 * i)
       )
     }
-    this.ambient -= dt
-    if (this.ambient > 0) return
-    const r = this.voice
-    this.ambient = r(5.34, 12.21)
-    if (hour > 6 && hour < 18.79 && (r() < 0.63 || this.tickTime < 3)) {
-      const tone = r(1833, 2337)
-      this.chirp(tone, 0, 0.014)
-      this.chirp(tone * 1.167, 0.156, 0.011)
-      this.chirp(tone * 0.873, 0.423, 0.008)
-      if (r() < 0.6) this.chirp(tone * 0.935, 0.661, 0.006)
-    } else {
-      const i = r.int(0, 3)
-      this.tone(pitches[i] * 0.5, 0.037, 3.18, 0)
-      for (let j = 0; j < 3; j++) this.tone(pitches[i + [3, 5, 7][j]], 0.027, 1.721, j * 0.343)
+    if (kind === 'stone') this.cue('wood', t + 0.195, 0.235 * gain, pan, 0.531)
+  }
+  treads(n) {
+    if (!this.enabled || !this.ctx || !this.levels.effects) return
+    for (let j = 0; j < min(n, 4); j++) {
+      this.cue(
+        'stone',
+        this.ctx.currentTime + 0.162 + j * 0.089,
+        0.211 / (1 + j * 0.15),
+        this.pan,
+        0.713 + j * 0.088
+      )
     }
+  }
+  seal(pan = this.pan, delay = 0.288) {
+    if (!this.enabled || !this.ctx || !this.levels.effects) return
+    const t = this.ctx.currentTime + delay
+    if (t - this.lastArch < 0.249) return
+    const m = this.mix
+    this.lastArch = t
+    this.cue('stone', t, 0.328, pan, 0.871)
+    // Only the closing keystone has a harmonic accent. No arpeggio on tools.
+    for (const note of this.theme === 'harukawa' ? [50, 57, 66] : [48, 55, 64])
+      m.note(
+        this.theme === 'harukawa' ? 'electric' : 'felt',
+        note,
+        t + 0.012,
+        0.178,
+        pan * 0.76,
+        1.157,
+        'effects'
+      )
+  }
+  ping(type = 'ui', end = false, item = null) {
+    if (!this.ctx || !this.enabled || !this.levels.effects) return
+    const t = this.ctx.currentTime,
+      pan = type === 'ui' ? 0 : this.pan
+    if (type === 'arch') return this.seal(pan)
+    if (type === 'adjust' && item?.type) type = item.type
+    const kind = material(type, this.theme === 'harukawa')
+    const speed = this.speed
+    const size =
+      item?.w && item?.h ? Math.sqrt(item.w * item.h) : item?.s || item?.w || item?.r || item?.h || 1
+    const { rate, gain } = dynamics(size, speed)
+    const wait =
+      kind === 'earth'
+        ? 0.156
+        : kind === 'leaf'
+          ? 0.118
+          : kind === 'water'
+            ? 0.133
+            : kind === 'cloth'
+              ? 0.097
+              : 0.134
+    if (!end && t < (this.times.get(kind) ?? 0)) return
+    this.times.set(kind, t + wait * (1 - speed * 0.417))
+    this.lastHit = { type, kind, pan, size, speed, rate, gain, remove: false }
+    const at = t + 0.004,
+      level = gain * (end ? 1 : 0.679)
+    if (kind === 'cloth') {
+      this.cue('cloth', at, (type === 'ui' ? 0.149 : 0.194) * gain, pan, type === 'erase' ? 0.769 : 1.137)
+      if (type === 'greet') this.cue('leaf', at + 0.011, 0.177, pan, 0.842)
+    } else if (kind === 'leaf') {
+      this.cue('leaf', at, 0.419 * level, pan, 0.919 * rate)
+      if (end) this.cue('leaf', at + 0.077, 0.28 * level, pan, 1.284 * rate)
+    } else if (kind === 'earth') {
+      this.cue('earth', at, 0.513 * level, pan, 0.957 * rate)
+    } else if (kind === 'water') {
+      this.cue('water', at, 0.503 * level, pan, rate)
+      if (end) this.cue('drip', at + 0.109, 0.214 * level, pan + 0.04, rate * 0.787)
+    } else {
+      const building = isBuilding(type)
+      this.cue(kind, at, (building ? 0.611 : 0.521) * level, pan, rate)
+      if (building) this.cue('wood', at + 0.027, 0.326 * level, pan, rate * 0.642)
+      if (end) {
+        this.cue(building ? 'stone' : kind, at + 0.088, 0.314 * level, pan, rate * 1.15)
+        if (building) this.cue('dust', at + 0.04, 0.239 * level, pan, rate)
+      }
+    }
+  }
+  perform(theme, hour, at) {
+    const id = theme + phaseAt(hour),
+      step = this.steps.get(id) || 0
+    const line = phrase(theme, hour, step, this.voice)
+    for (const { key, time, touch } of line.notes) {
+      const balance = clamp((key - 59) * 0.019 + this.voice(-0.084, 0.084), -0.428, 0.428)
+      this.mix.note(line.voice, key, at + time, touch, balance, line.release)
+    }
+    this.steps.set(id, step + 1)
+    this.nextPhrase = at + line.duration
+    this.lastPhrase = { ...line, at }
+    return this.lastPhrase
+  }
+  tick(garden, cam) {
+    if (!this.ctx || !this.enabled) return
+    const { theme, hour } = garden.map,
+      t = this.ctx.currentTime
+    const id = theme + phaseAt(hour)
+    if (this.period !== id) {
+      this.mix.fade('music')
+      this.theme = theme
+      this.period = id
+      this.nextPhrase = t + 1.246
+    }
+    if (this.levels.ambience) this.landscape.update(garden, cam)
+    if (this.levels.music && t >= this.nextPhrase && this.mix.samples.loaded)
+      this.perform(theme, hour, t + 0.111)
   }
 }

@@ -175,7 +175,15 @@ export class Eraser {
     const size = o.w || o.s || o.h || 0.79
     const pos = layer === 'walls' || type === 'path' ? p : v(o.x, e.garden.sample(o) + 0.18, o.z)
     e.air.debris(pos, material, min(4.3, size), layer === 'buildings')
-    e.audio.demolish(material, size)
+    const metal =
+      ['vending', 'streetlamp', 'bicycle', 'post'].includes(type) ||
+      (type === 'fence' && e.map.theme === 'harukawa' && !o.bamboo)
+    const timbers = ['mill', 'pavilion', 'machiya'].includes(type)
+    e.audio.demolish(
+      metal ? 'metal' : timbers ? 'wood' : material,
+      size,
+      e.audio.panAt(e.project(pos).x, innerWidth)
+    )
     g.changed = true
     this.clear()
     return true
