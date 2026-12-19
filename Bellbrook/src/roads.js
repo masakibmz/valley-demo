@@ -306,6 +306,14 @@ function bridge(b, r, p, span) {
       a = orientation(A, C)
     const out = (z) => v(u.x + sin(a) * z, u.y, u.z + cos(a) * z)
     const edges = [out(-d * 0.5), out(d * 0.5)]
+    // Collect exact post positions and the waterline along both stone abutments.
+    if (
+      board
+        ? i === start || i === end || ((i - start) % 6 === 0 && i < end - 2)
+        : Math.min(i - start, end - i) / (end - start) < 0.27 && i % 2 === 0
+    ) {
+      for (const p0 of edges) p.inlets.push({ x: p0.x, z: p0.z, board })
+    }
     sides.push(edges)
     const t = (i - start) / (end - start)
     if (i !== start) {
@@ -405,6 +413,7 @@ function bridge(b, r, p, span) {
 export function roadMesh(mat, p) {
   const b = new Batch(),
     r = rng(5363 * p.id)
+  p.inlets = []
   for (const conn of p.bridges) bridge(b, r, p, conn)
   for (const { a, q } of p.stairs) {
     const n = max(1, Math.ceil(abs(a.y - q.y) / 0.172))
@@ -482,5 +491,6 @@ export function roadMesh(mat, p) {
   }
   const m = b.mesh(mat)
   m.userData.mapId = p.id
+  m.userData.inlets = p.inlets
   return m
 }

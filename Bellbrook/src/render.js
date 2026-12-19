@@ -126,6 +126,7 @@ export class Painter {
       bokeh: 1,
       fogStrength: 1,
       field: null,
+      eddies: null,
       leafTex: leafTexture(),
       paper: paperTexture(),
       lightMatrix: new T.Matrix4(),
@@ -188,7 +189,8 @@ export class Painter {
     this.hour = hour
     const day = smooth(5, 7.7, hour) * smooth(19.9, 17.1, hour)
     const glow =
-      smooth(4.55, 6.2, hour) * smooth(10, 6.25, hour) + smooth(15, 18.36, hour) * smooth(20.18, 18.25, hour)
+      smooth(4.55, 6.2, hour) * smooth(10, 6.25, hour) +
+      smooth(15, 18.36, hour) * smooth(20.18, 18.25, hour)
     const lit = 1 - smooth(5.4, 7.3, hour) * smooth(19.52, 17.23, hour)
     const arc = ((hour - 6) * PI) / 12
     let x = -cos(arc),

@@ -83,6 +83,10 @@ function surround(b, x, y, z, w, h, wide, c, k = K.stone, depth = 0.11) {
 }
 function smallWindow(b, r, x, y, z, w, h, frame, shutters = false, flowers = false) {
   const lift = h - 0.59 * w
+  b.sills.push({ p: b.pos(x, y, z), w: w + 0.204 })
+  for (const s of [-1, 1]) {
+    b.box(x + s * w * 0.386, y - 0.083, z + 0.05, 0.076, 0.111, 0.114, tint(stone, 0.88), K.stone, 0.013)
+  }
   archpanel(b, x, y - 0.015, z + 0.01, w + 0.119, h + 0.087, 0x493d3b)
   archpanel(b, x, y, z + 0.027, w, h, 0x374755, K.glass)
   surround(b, x, y, z + 0.072, w, h, 0.049, frame, K.wood, 0.084)
@@ -262,26 +266,27 @@ function roofSlope(b, r, width, depth, top, style, small = false) {
               const x = (x1 + x2 - width) * 0.5,
                 hi = -j * step + r(-0.009, 0.012),
                 lo = hi - step - 0.036,
-                dh = r(-0.004, 0.005)
+                dh = r(-0.007, 0.008) + 0.004 * sin(x * 7.1 + j * 0.52)
               const c = tileHue(r, style, x, j * step)
               const A = x1 - width * 0.5 + 0.003,
                 B = x2 - width * 0.5 - 0.003
-              b.face(
-                [A, 0.044 + dh, hi],
-                [B, 0.044 + dh, hi],
-                [B, 0.011 + dh, lo],
-                [A, 0.011 + dh, lo],
-                c,
-                K.roof
-              )
-              b.face(
-                [A, 0.002, hi],
-                [B, 0.002, hi],
-                [B, 0.044 + dh, hi],
-                [A, 0.044 + dh, hi],
-                tint(c, 0.71),
-                K.roof
-              )
+              // Slightly bowed clay, with a narrow rolled lip catching the light.
+              const tilt = 0.004 * sin(13 * x + j * 3.17),
+                arch = small ? 0.0048 : 0.009
+              const edge = (t) => [
+                A + (B - A) * t,
+                0.044 + dh + arch * sin(t * PI) + tilt * (2 * t - 1),
+                hi + 0.012 * sin(PI * t),
+              ]
+              const back = (t) => [A + (B - A) * t, 0.01 + dh + tilt * (2 * t - 1), lo]
+              for (let u = 0; u < 2; u++) {
+                const l = u * 0.5,
+                  q = l + 0.5,
+                  L = edge(l),
+                  Q = edge(q)
+                b.face(L, Q, back(q), back(l), tint(c, u === 0 ? 1.03 : 0.985), K.roof)
+                b.face([L[0], 0.001, L[2]], [Q[0], 0.001, Q[2]], Q, L, tint(c, 0.706), K.roof)
+              }
               if (i === 0 || i + 1 >= cols - shift) {
                 const end = i === 0 ? A : B
                 b.face(
@@ -459,17 +464,49 @@ function elevation(b, r, w, h, side, frame, fancy) {
 export function roofRise(o) {
   return o.type === 'tower' ? o.w * 1.011 + 0.26 : o.d * 0.729 + 0.086
 }
+// Fine plaster strips carry a baked contact wash under every actual sill.
+// This keeps the wash stable while zooming, including when screen AO is off.
+function plasterWall(b, w, h, color) {
+  const cols = Math.ceil(w / 0.125),
+    rows = Math.ceil((h + 0.56) / 0.112)
+  for (let j = 0; j <= rows; j++)
+    for (let i = 0; i <= cols; i++) {
+      const m = b.vertex((i / cols - 0.5) * w, (j / rows) * (h + 0.56) - 0.56, 0, 0, 0, 1, color, K.stone)
+      if (i * j > 0) b.connect(m - cols - 2, m - cols - 1, m, m - 1)
+    }
+}
+function wash(b, height) {
+  const arr = b.vertices
+  for (let i = 0; i < b.n; i++) {
+    const a = 12 * i
+    if (arr[a + 9] !== K.stone) continue
+    const y = arr[a + 1]
+    let shade = 0
+    for (const { p, w } of b.sills) {
+      const gap = p.y - y
+      if (gap < 0 || gap > 0.345) continue
+      const span = hypot(arr[a] - p.x, arr[a + 2] - p.z)
+      shade = max(shade, smooth(w * 0.62, w * 0.35, span) * smooth(0.345, 0.028, gap))
+    }
+    arr[a + 9] = K.facade
+    arr[a + 10] = height - y
+    arr[a + 11] = shade
+  }
+}
 function cottage(b, top, green, r, o, smokes) {
   const { w, d, h, roof, fancy } = o
   const plaster = r.pick([0xf1d8b1, 0xffe5be, 0xeed6ad, 0xffeaca]),
     frame = fancy === 1 ? 0x855343 : r.pick(shutter)
-  b.box(0, (h - 0.56) * 0.5, 0, w, h + 0.56, d, plaster, K.stone)
+  b.box(0, h - 0.052, 0, w, 0.103, d, plaster, K.stone)
   b.box(0, -0.75, 0, w + 0.13, 1.68, d + 0.13, 0xb69c82, K.stone)
   for (let i = 0; i < 4; i++) {
     const width = i % 2 === 1 ? d : w,
       dist = i % 2 === 1 ? w : d
     b.local(0, 0, 0, i * PI * 0.5, () =>
-      b.local(0, 0, dist * 0.5, () => elevation(b, r, width, h, i, frame, fancy))
+      b.local(0, 0, dist * 0.5, () => {
+        plasterWall(b, width, h, plaster)
+        elevation(b, r, width, h, i, frame, fancy)
+      })
     )
   }
   if (fancy !== 1 && w >= 2.769) {
@@ -652,7 +689,10 @@ function tower(b, top, _green, r, o) {
       [-1.78, R + 0.127],
       [0.18, R + 0.073],
       [0.36, R],
-      [h - 0.49, R],
+      ...Array.from({ length: max(1, round((h - 0.87) / 0.128)) }, (_, i) => [
+        0.36 + ((i + 1) * (h - 0.85)) / max(1, round((h - 0.87) / 0.128)),
+        R,
+      ]),
       [h - 0.22, R + 0.098],
       [h, R + 0.12],
       [h, 0],
@@ -747,6 +787,7 @@ export function construct(mat, o) {
     smokes = []
   if (o.type === 'tower') tower(body, top, vine, r, o)
   else cottage(body, top, vine, r, o, smokes)
+  wash(body, o.h)
   for (let [idx, g] of [body, top, vine].entries())
     if (g.n) {
       const mesh = g.mesh(mat)
@@ -829,6 +870,7 @@ export function masonry(mat, o, field, height) {
     b.box(0, -deepest * 0.5 - 0.029, 0, o.w - 0.03, deepest + 0.125, o.d - 0.03, 0xae967c, K.stone)
   if (deepest > 1.46 && tower)
     b.drum(0, -deepest - 0.112, 0, o.w * 0.5 + 0.144, o.w * 0.5 + 0.104, deepest, 0xa99581, K.stone, 32)
+  wash(b, o.h)
   let m = b.mesh(mat)
   m.userData.foundation = true
   m.userData.stage = 0

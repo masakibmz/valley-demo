@@ -503,30 +503,104 @@ export function placeWoods(woods, field) {
     m.computeBoundingSphere()
   }
 }
+// A weathered slab, lofted around one continuous ring. Each stone owns its
+// colour wash and the rings share normals, including across the wrapping seam.
 export function rock(b, r, x, y, z, w, h, d, c, moss = false) {
-  const n = r.int(5, 8),
-    lower = [],
-    ring = [],
-    upper = []
-  const spin = r(0, tau),
-    slant = r(-0.21, 0.23),
-    tilt = r(-0.15, 0.16)
-  const top = v(x + w * slant, y + h + r(0.04, 0.12) * h, z + d * tilt)
-  for (let i = 0; i < n; i++) {
-    const a = (i * tau) / n + spin,
-      dx = cos(a) * w,
-      dz = sin(a) * d,
-      f = r(0.587, 0.91)
-    lower.push(v(x + dx * 0.851, y - h * 0.714, z + dz * 0.85))
-    ring.push(v(x + dx * r(0.92, 1.1), y + r(-0.15, 0.596) * h, z + dz * r(0.89, 1.16)))
-    upper.push(v(x + dx * f + slant * w, y + r(0.674, 1.021) * h, z + dz * f + tilt * d))
+  const large = max(w, h, d) > 0.43,
+    pebble = max(w, h, d) < 0.223
+  const n = large ? (w > 0.63 ? 16 : 12) : pebble ? 8 : 10
+  const angle = r(0, tau),
+    twist = r(-0.21, 0.21),
+    slide = r(-0.22, 0.22),
+    pitch = r(-0.15, 0.15)
+  const lean = r(-0.105, 0.105),
+    rounded = r(0.51, 0.834),
+    cap = r(0.728, 0.894),
+    seed = r(0, tau)
+  const ledge = large && h > 0.74 && r() < 0.55
+  const profile = pebble
+    ? [
+        [-0.73, 0.32],
+        [-0.19, 0.96],
+        [0.44, 0.91],
+        [0.84, 0.59],
+        [0.985, 0.16],
+      ]
+    : [
+        [-0.86, 0.42],
+        [-0.56, 0.85],
+        [-0.16, 1.01],
+        [0.15, 1],
+        ...(ledge
+          ? [
+              [0.26, 0.981],
+              [0.34, 0.907],
+              [0.41, 0.95],
+            ]
+          : []),
+        [0.59, 0.922],
+        [0.786, cap],
+        [0.925, cap * 0.751],
+        [0.986, 0.29],
+        [1, 0.066],
+      ]
+  const base = b.n,
+    coords = []
+  const soft = (t) => Math.sign(t) * Math.pow(abs(t), rounded)
+  for (let j = 0; j < profile.length; j++) {
+    const [v0, f] = profile[j]
+    for (let i = 0; i < n; i++) {
+      const a = (tau * i) / n + angle
+      const s = a + twist * v0
+      const F = f * (1 + 0.083 * cos(3 * a + seed + v0 * 0.46) + 0.047 * sin(5 * a + v0))
+      const u = soft(cos(s)) * F,
+        t = soft(sin(s)) * F
+      const level = v0 + lean * u + pitch * t * 0.65 + 0.069 * F * sin(2 * a + seed + v0)
+      coords.push(v(x + w * (u + slide * v0), y + h * level, z + d * (t + pitch * v0)))
+    }
   }
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n
-    b.face(lower[j], lower[i], ring[i], ring[j], tint(c, r(0.764, 0.98)), K.rock)
-    b.face(ring[j], ring[i], upper[i], upper[j], tint(c, r(0.859, 1.083)), K.rock)
-    const cap = moss ? tint(0x91ae57, r(0.793, 1.134)) : tint(c, r(1, 1.123))
-    b.face(upper[j], upper[i], top, null, cap, K.rock)
+  const strength = moss ? 0.92 : r(0.04, 0.44)
+  for (let j = 0; j < profile.length; j++) {
+    const [height] = profile[j]
+    for (let i = 0; i < n; i++) {
+      const idx = j * n + i,
+        p = coords[idx],
+        k = base + idx
+      const around = coords[j * n + ((i + 1) % n)].clone().sub(coords[j * n + ((i + n - 1) % n)])
+      const up = coords[min(j + 1, profile.length - 1) * n + i].clone().sub(coords[max(j - 1, 0) * n + i])
+      const normal = up.cross(around).normalize()
+      if (j === profile.length - 1) normal.set(0, 1, 0)
+      const shade = 0.78 + 0.246 * smooth(-0.56, 0.87, height) - (ledge && j === 5 ? 0.136 : 0)
+      b.vertex(p.x, p.y, p.z, normal.x, normal.y, normal.z, tint(c, shade), K.rock, strength, height)
+      if (j > 0) {
+        const k2 = base + j * n + ((i + 1) % n)
+        b.connect(k - n, k, k2, k2 - n)
+      }
+    }
+  }
+  const last = b.n - n
+  for (let i = 1; i < n - 1; i++) {
+    b.tri(last, last + i + 1, last + i)
+    b.tri(base, base + i, base + i + 1)
+  }
+  if (large && moss) {
+    const at = coords[(profile.length - 3) * n + r.int(0, n - 1)]
+    for (let i = 0; i < 11; i++) {
+      const a = i * 2.4,
+        R = r(0.032, 0.157)
+      card(
+        b,
+        at.x + R * sin(a),
+        at.y + 0.041,
+        at.z + R * cos(a),
+        sin(a),
+        0.74,
+        cos(a),
+        r.pick([0x879f4d, 0x94ae60, 0xa4bf61]),
+        0.097,
+        0.132
+      )
+    }
   }
 }
 export function peaks(scene, mat) {
@@ -627,6 +701,8 @@ export function banks(mat, field, map) {
   const b = new Batch(16384),
     r = rng(29498),
     falls = []
+  const fx = stream(-8.41)
+  const gaps = []
   for (let i = 0; i < 16075; i++) {
     r.seed(29498 + i * 4161)
     const x = r(-19.5, 19.5),
@@ -661,8 +737,12 @@ export function banks(mat, field, map) {
         })
       )
         continue
-      let H = w * r(0.83, 1.35)
+      if (!map.blank && z < -7.6 && z > -11.94 && abs(x - fx) < w + 1.09) continue
+      if (field.data[k + 3] > 96) continue
+      let H = w * r(0.73, 1.185)
       if (field.at(x, z + 0.5) > h + 1.12) H *= 1.45
+      field.shadow(x, z, w * 1.38, 0.898)
+      gaps.push({ x, z, w })
       rock(b, r, x, h - 0.24, z, w, H, w * r(0.787, 1.05), r.pick(stones), r() < 0.145)
     } else if (h > 0.13 && g < 0.91 && r() < 0.016 && abs(x) + abs(z) < 23) {
       const w = r(0.08, 0.21)
@@ -670,55 +750,99 @@ export function banks(mat, field, map) {
     }
   }
   if (!map.blank) {
-    for (let i = 0; i < 63; i++) {
-      let x = r(-3.2, 9.63),
-        z = r(-12.3, -8.91)
-      if (abs(x - 4.54) < 0.91) continue
-      const h = field.at(x, z),
-        w = r(0.495, 1.648)
-      if (h > 0.9) rock(b, r, x, h - 0.415, z, w, w * r(0.638, 2.245), w * 0.88, r.pick(stones), r() < 0.14)
-    }
-    const fx = stream(-8.41)
+    // Overlapping horizontal strata leave a notch for the head of the stream.
+    const shelf = rng(6527)
+    for (let s of [-1, 1])
+      for (let layer = 0; layer < 5; layer++) {
+        for (let l = 0; l < 5; l++) {
+          const w = shelf(0.721, 1.477),
+            x = fx + s * (0.74 + w * 0.973 + l * 1.28)
+          const z = -8.73 - layer * 0.592 + shelf(-0.22, 0.24)
+          const bed = field.at(x, z)
+          if (bed < 0.022 || field.data[field.index(x, z) * 4 + 2] > 26) continue
+          if (field.data[field.index(x, z) * 4 + 3] > 161) continue
+          field.shadow(x, z, w * 1.4, 0.796)
+          gaps.push({ x, z, w })
+          const y = bed - 0.184,
+            h = shelf(0.633, 1.258) * (layer === 4 ? 1.374 : 1)
+          rock(b, shelf, x, y, z, w, h, w * shelf(0.68, 0.942), shelf.pick(stones), shelf() < 0.61)
+          if (layer > 0 && shelf() < 0.46) {
+            const a = x + 0.21 * s,
+              q = z + 0.34
+            crown(b, shelf, foliage.sage, a, y + h * 0.903, q, 0.527, 0.314, 0.423, 0.55, 36, true)
+            for (let n = 0; n < 4; n++)
+              stalk(b, shelf, a + shelf(-0.28, 0.28), y + h * 0.833, q + 0.04, shelf(0.277, 0.46), 0xffe2a3)
+          }
+        }
+      }
     const top = field.at(fx, -10.198)
     if (top > 1.13 && field.at(fx, -7.74) < 0.068) {
-      const rn = 17
-      for (let j = 0; j < rn; j++) {
-        const u = j / rn,
-          x = fx + (u - 0.5) * 1.216,
-          Z = -10.294 + r(-0.027, 0.072),
-          frac = top + r(0.115, 0.24)
-        let prev, prev2
-        for (let i = 0; i <= 21; i++) {
-          const f = i / 21,
-            z = lerp(Z, -7.66, Math.pow(f, 0.7191)),
-            y = frac + 0.33 * f - (frac + 0.37) * f * f,
-            Y = max(field.at(x, z) + 0.124, y)
-          const a = v(x + sin(f * 3.3) * 0.051, Y, z),
-            c = v(a.x + 1.33 / rn, Y, z)
-          if (prev) b.face(prev, prev2, c, a, 0x9ce1e1, K.fall, v(0, 0.47, 1))
-          prev = a
-          prev2 = c
-        }
-        for (let q = 0; q < 4; q++) {
-          let sz = r(0.059, 0.208)
-          b.ball(
-            x + r(-0.096, 0.134),
-            0.028,
-            -7.628 + r(-0.207, 0.318),
-            sz,
-            0.79 * sz,
-            sz * 0.9,
-            0xcaf8f3,
-            K.foam,
-            6,
-            3
+      // Weed-free spillway. The same clearance mask drives grass in all passes.
+      for (let i = 0; i <= 20; i++)
+        field.mark(fx, -10.88 + i * 0.167, 1.47, (k, l) => {
+          const q = k * 4 + 3
+          field.data[q] = Math.max(field.data[q], Math.floor(255 * smooth(1, 0.754, l)))
+        })
+      const rim = rng(412)
+      for (const side of [-1, 1]) {
+        for (let n = 0; n < 5; n++) {
+          const xx = fx + side * rim(1.061, 1.244),
+            zz = -10.58 + n * 0.435,
+            rr = rim(0.377, 0.584)
+          rock(
+            b,
+            rim,
+            xx,
+            field.at(xx, zz) - 0.22,
+            zz,
+            rr,
+            rr * 1.13,
+            rr * 1.34,
+            rim.pick(stones),
+            n % 2 === 0
           )
         }
+      }
+      const rn = 30,
+        rows = 42
+      for (let i = 0; i <= rows; i++) {
+        const f = i / rows,
+          t = smooth(0, 0.33, f)
+        const z = lerp(-10.714, -7.638, 1 - (1 - f) ** 1.96)
+        const w = 0.681 + 0.036 * cos(11 * f) + 0.137 * f ** 3
+        for (let j = 0; j <= rn; j++) {
+          const u = (j * 2) / rn - 1
+          const x = fx + u * w + 0.045 * sin(f * 5) + 0.026 * sin(f * 12 + u * 4) * abs(u)
+          const Z = z + 0.021 * sin(u * 32 + sin(f * 4)) + 0.044 * cos(u * 13 + 1.1)
+          const level = top + 0.161 + 0.36 * f - (top + 0.61) * f * f
+          const bed = field.at(x, Z) + 0.079
+          const jet = level - 0.157 * (1 - t) * u * u + 0.023 * cos(u * 48)
+          const y = max(bed, jet) + 0.106 * smooth(0.44, 0.0, abs(bed - jet)) ** 2
+          const p = b.vertex(
+            x,
+            y,
+            Z,
+            0.116 * sin(u * 11),
+            max(0.081, (1 - f) * 1.2),
+            max(0.01, t * 2),
+            0x81ced7,
+            K.fall,
+            u,
+            max(0.0002, f)
+          )
+          if (i * j > 0) b.connect(p - rn - 2, p - rn - 1, p, p - 1)
+        }
+      }
+      for (let j = 0; j < 79; j++) {
+        const size = r(0.035, 0.171),
+          x = fx + r(-0.82, 0.82)
+        b.ball(x, 0.019, -7.616 + r(-0.208, 0.37), size * 1.29, 0.62 * size, size, 0xb9e1dc, K.foam, 7, 4)
       }
       falls.push(v(fx, 0.023, -7.57))
     }
   }
   const m = b.mesh(mat)
+  field.boulders = gaps
   m.userData.falls = falls
   return m
 }
@@ -755,7 +879,12 @@ export function borders(mat, field, map) {
         const X = x + r(-0.41, 0.421),
           Z = z + r(-0.42, 0.39),
           h = field.at(X, Z)
-        if (field.data[4 * field.index(X, Z) + 2] > 97 || h < 0.12) continue
+        if (
+          field.data[4 * field.index(X, Z) + 2] > 97 ||
+          h < 0.12 ||
+          field.boulders.some((p) => abs(p.x - X) < p.w && abs(p.z - Z) < p.w)
+        )
+          continue
         stalk(b, r, X, h - 0.018, Z, r(0.222, high ? 0.772 : 0.49) * size, tint(c, r(0.866, 1.21)), high)
       }
     } else {

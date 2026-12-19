@@ -24,6 +24,7 @@ export const K = {
   grassflower: 20,
   ghost: 21,
   rock: 22,
+  facade: 23,
 }
 const ID = new T.Matrix4()
 const vec = (p) => (Array.isArray(p) ? v(...p) : p)
@@ -40,6 +41,7 @@ function circle(n) {
 }
 export class Batch {
   constructor(verts = 128) {
+    this.sills = []
     this.vertices = new Float32Array(stride * verts)
     this.indices = new Uint32Array(verts * 2)
     this.n = 0

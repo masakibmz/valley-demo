@@ -254,6 +254,11 @@ function PI180(x) {
 // The packed edit atlas is shared by water, lawns, paths and terrain.
 export class Field {
   constructor(scene, mat) {
+    // Contact wakes are rasterised once per edit. No per-pixel loop over bridges.
+    this.foamSize = 768
+    this.foam = new Uint8Array(this.foamSize ** 2 * 4)
+    this.eddies = new T.DataTexture(this.foam, this.foamSize, this.foamSize, T.RGBAFormat)
+    this.eddies.minFilter = this.eddies.magFilter = T.LinearFilter
     this.h = new Float32Array(CELLS * CELLS)
     this.base = new Float32Array(this.h.length)
     this.data = new Uint8Array(this.h.length * 4)
@@ -286,6 +291,36 @@ export class Field {
     water.face([-30, 0, -30], [-30, 0, 30], [30, 0, 30], [30, 0, -30], 0x65bec8, K.water)
     this.pond = water.mesh(mat)
     scene.add(this.pond)
+  }
+  contacts(falls, paths) {
+    this.foam.fill(0)
+    const size = this.foamSize,
+      scale = size / WIDTH
+    this.inlets = []
+    const mark = (p, r, reach, amount) => {
+      if (this.at(p.x, p.z) > 0.32) return
+      this.inlets.push(p)
+      const x = (p.x + HALF) * scale - 0.5,
+        z = (p.z + HALF) * scale - 0.5,
+        n = (r + reach) * scale
+      for (let j = max(0, Math.floor(z - n)); j <= min(size - 1, z + n); j++)
+        for (let i = max(0, Math.floor(x - n)); i <= min(size - 1, x + n); i++) {
+          const d = hypot(i - x, j - z) / scale,
+            k = (j * size + i) * 4
+          const foam = amount * smooth(r + reach * 0.26, r * 0.63, d)
+          const rings = amount * smooth(r + reach, r, d)
+          this.foam[k] = max(this.foam[k], Math.round(255 * foam))
+          if (rings * 255 > this.foam[k + 1]) {
+            this.foam[k + 1] = Math.round(255 * rings)
+            this.foam[k + 2] = Math.round(255 * clamp((d - r * 0.47) / 2.6))
+          }
+        }
+    }
+    for (const p of falls) mark(p, 0.558, 1.74, 1)
+    for (const path of paths)
+      for (const p of path.inlets || [])
+        mark(p, p.board ? 0.112 : 0.218, p.board ? 0.61 : 0.87, p.board ? 0.85 : 0.72)
+    this.eddies.needsUpdate = true
   }
   from(map) {
     if (this.blank !== map.blank) {

@@ -165,6 +165,31 @@ async function run() {
         return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'WebGL 2'
       })
     )
+    const surface = await page.evaluate(() => {
+      const { field, garden: g } = bell
+      const info = g.bank.geometry.attributes.info,
+        norm = g.bank.geometry.attributes.normal
+      let rock = 0,
+        slopes = 0,
+        wash = 0
+      for (let i = 0; i < info.count; i++)
+        if (info.getX(i) === 22) {
+          rock++
+          if (norm.getY(i) > 0.13 && norm.getY(i) < 0.85) slopes++
+        }
+      for (const pair of g.items.values())
+        if (pair.layer === 'buildings')
+          pair.obj.traverse((m) => {
+            if (!m.isMesh) return
+            const d = m.geometry.attributes.info
+            for (let i = 0; i < d.count; i++) if (d.getX(i) === 23 && d.getZ(i) > 0.21) wash++
+          })
+      return { rock, slopes, wash, impacts: field.inlets.length, foam: field.foam.some((v) => v > 150) }
+    })
+    assert.ok(
+      surface.rock > 100 && surface.slopes > 100 && surface.wash > 30 && surface.impacts > 2 && surface.foam
+    )
+    console.log('v2 · rock, sill and water contacts', surface)
     const first = await stats()
     console.log('Morning', first)
     assert.equal(first.homes, 10)

@@ -11,6 +11,7 @@ export class World {
     const { scene, material } = art
     const field = (this.field = art.field = new Field(scene, material))
     art.u.field.value = field.tex
+    art.u.eddies.value = field.eddies
     this.art = art
     this.scene = scene
     this.mat = material
@@ -208,7 +209,10 @@ export class World {
     if (changedGround || change?.pts || change?.p || reset) {
       for (let i = 0; i < this.paths.length; i++) {
         const p = this.paths[i]
-        if (!changedGround && change?.id !== p.id && this.items.has(p.id)) continue
+        if (!changedGround && change?.id !== p.id && this.items.has(p.id)) {
+          p.inlets = this.items.get(p.id).obj.userData.inlets
+          continue
+        }
         this.refreshItem(map.paths[i], 'paths', roadMesh(this.mat, p))
       }
       for (const w of map.walls) {
@@ -241,6 +245,8 @@ export class World {
       this.falls.push(...this.jets.userData.falls)
     }
     if (change && this.items.has(change.id)) this.decorate(this.items.get(change.id))
+    for (const p of this.paths) p.inlets ??= this.items.get(p.id)?.obj.userData.inlets
+    field.contacts(this.falls, this.paths)
     this.fillLights()
     this.life.refresh(map, this.paths, field, reset, remodel ? null : change)
     this.art.dirty = true
