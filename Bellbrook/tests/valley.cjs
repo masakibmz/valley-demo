@@ -966,6 +966,11 @@ async function run() {
       }
       const paths = g.paths.map((p) => u.get(p.id).obj.userData)
       const total = (k) => paths.reduce((n, p) => n + p[k], 0)
+      const ground = e.life.network.ground
+      if (g.paths.some((p) => p.nodes.some((q) => q.inside))) throw Error('Street crosses a house')
+      for (const o of [...m.props, ...m.trees]) {
+        if (ground.inside(o.x, o.z, 0.065)) throw Error('Blocked street detail ' + o.id + ' ' + o.type)
+      }
       const train = g.town.userData.train,
         x = train.position.x
       g.tick((e.simTime += 0.148), 0.04)
