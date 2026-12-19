@@ -9,6 +9,7 @@ const { spawn, spawnSync } = require('node:child_process')
 const { parseArgs } = require('node:util')
 const { values } = parseArgs({
   options: {
+    weather: { type: 'string' },
     scene: { type: 'string', default: '1' },
     time: { type: 'string' },
     duration: { type: 'string', default: '20' },
@@ -44,6 +45,8 @@ async function main() {
     (time !== null && !(time >= 0 && time <= 24))
   )
     throw Error('请指定镜头 1–4、1–600 秒和 0–24 的时间。')
+  if (values.weather && !['clear', 'mist', 'rain'].includes(values.weather))
+    throw Error('天气可以选择 clear、mist 或 rain。')
   if (fs.existsSync(output)) throw Error('输出文件已经存在，请换一个名字。')
   if (spawnSync(ff, ['-version'], { windowsHide: true }).status !== 0)
     throw Error('请先安装 FFmpeg，或把 BELL_FFMPEG 设为可执行文件路径。')
@@ -70,10 +73,11 @@ async function main() {
       await page.waitForFunction(() => window.bell.past.length > 0, null, { timeout: 12000 })
     }
     await page.evaluate(
-      ({ width, height, scene, time }) => {
+      ({ width, height, scene, time, weather }) => {
         const e = window.bell
         e.capture = true
         e.snap(scene, true, true)
+        if (weather) e.setWeather(weather)
         if (time !== null) e.setDay(time)
         e.art.resize(width, height, 2, width > 1920)
         e.view(0)
@@ -83,7 +87,7 @@ async function main() {
         // Let the camera and the new lighting settle before recording.
         for (let i = 0; i < 18; i++) e.garden.tick((e.simTime += 1 / 30), 1 / 30)
       },
-      { width, height, scene, time }
+      { width, height, scene, time, weather: values.weather }
     )
     encoder = spawn(
       ff,

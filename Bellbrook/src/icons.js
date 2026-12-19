@@ -15,6 +15,9 @@ const motifs = {
   crest: `<path d="M28 22Q13 22 11 9q16-2 17 13Z" fill="#87a55e" stroke="#61774b"/><path d="M32 20Q33 6 50 8q-3 14-18 12Z" fill="#acc164" stroke="#7d944e"/><path d="M28 22q2-5 5 0" fill="none" stroke-width="2"/><path d="M14 41Q20 38 20 30a11 11 0 0 1 22 0q1 9 5 12-16 5-33-1Z" fill="#eeb158" stroke-width="1.7"/><path d="M23 35q0-9 6-10" fill="none" stroke="#fff3bf" stroke-width="3"/><circle cx="30" cy="46" r="4" fill="#c27b40"/>`,
 }
 const paths = {
+  walk: 'M15.8 4a1.9 1.9 0 1 1-3.8 0 1.9 1.9 0 0 1 3.8 0ZM5 12l2-3 5-2 3 4 4 1m-7-5-2 7 4.7 2.8 1.5 5.2M10 14l-2 4-4 3',
+  mist: 'M5 7h8q2 0 2-2t-2-2M3 11h18M7 15h11q4 0 2 4M3 19h10',
+  rain: 'M6 14a4.1 4.1 0 0 1 .7-8.1A5.6 5.6 0 0 1 17.3 7 3.6 3.6 0 0 1 18 14ZM7 17l-1 2m6-2-1.6 4m6.6-4-1 2',
   undo: 'M9 5 3 11l6 6M3 11h10c5 0 7 2 7 7',
   redo: 'M15 5l6 6-6 6m6-6H11c-5 0-7 2-7 7',
   audio: 'M3 9h4l5-4v14l-5-4H3ZM15 9q3 3 0 6m3-9q6 6 0 12',

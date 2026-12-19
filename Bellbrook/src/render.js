@@ -1,5 +1,6 @@
 import { T, v, sin, cos, smooth, lerp, clamp, tau, PI, col, blend, rng, max, floor } from './math'
 import common from './common.glsl'
+import { showers } from './weather'
 import { Picker } from './picker'
 import geometry from './world.vert.glsl'
 import paint from './world.frag.glsl'
@@ -126,6 +127,11 @@ export class Painter {
       focus: 31,
       bokeh: 1,
       fogStrength: 1,
+      rain: 0,
+      humidity: 0,
+      streetView: 0,
+      ducks: Array.from({ length: 3 }, () => new T.Vector2(100, 100)),
+      splashes: Array.from({ length: 5 }, () => v(0, 0, -20)),
       field: null,
       eddies: null,
       cover: null,
@@ -159,6 +165,9 @@ export class Painter {
       depths: stage.depthTexture,
       glow: this.aura[1].texture,
     })
+    this.drops = showers(this)
+    this.splashIndex = 0
+    this.walkBlend = 0
     this.picker = new Picker(this)
     this.material = mat(this.u, geometry, common + paint)
     this.shadowMat = mat(this.u, geometry, shadowFS, { colorWrite: false })
@@ -191,6 +200,17 @@ export class Painter {
     this.detailDirty = true
     this.setDay(9)
   }
+  splash(p, time) {
+    const rings = this.u.splashes.value
+    rings[this.splashIndex++ % rings.length].set(p.x, p.z, time)
+  }
+  atmosphere(weather) {
+    this.weather = weather
+    this.u.rain.value = weather === 'rain' ? 1 : 0
+    this.u.humidity.value = weather === 'mist' ? 1 : weather === 'rain' ? 0.487 : 0
+    this.u.fogStrength.value = 1 + this.u.humidity.value * 1.53
+    this.drops.geometry.setDrawRange(0, weather === 'rain' ? [1380, 3536, 5184][this.details] * 6 : 0)
+  }
   setDay(hour) {
     const u = this.u
     const old = this.hour
@@ -217,6 +237,13 @@ export class Painter {
     u.fill.value = col(blend(0x354a75, 0xacbcdc, day)).lerp(col(0x9985ba), glow * 0.682)
     u.air.value = col(blend(0x5870ac, 0xfff4d9, day)).lerp(col(0xffbe83), glow)
     u.zenith.value = col(blend(0x151e50, 0x78c7ee, day)).lerp(col(0x7e7fbd), glow)
+    if (u.humidity.value) {
+      const wet = u.rain.value
+      u.sunshine.value.multiplyScalar(wet ? 0.595 : 0.792)
+      u.fill.value.lerp(col(blend(0x394978, 0xb3bfcb, day)), wet ? 0.592 : 0.373)
+      u.air.value.lerp(col(blend(0x405785, 0xc4d2dc, day)), wet ? 0.698 : 0.422)
+      u.zenith.value.lerp(u.air.value, wet ? 0.734 : 0.601)
+    }
     if (old !== hour) this.dirty = true
   }
   resize(w, h, detail = this.details, exporting = false) {
@@ -227,8 +254,8 @@ export class Painter {
     this.exporting = exporting
     this.detailDirty = true
     this.camera.aspect = aspect
-    this.camera.fov = 26 * clamp(Math.pow(1.55 / aspect, 0.74), 1, 2.2)
-    this.camera.updateProjectionMatrix()
+    this.setLens(this.walkBlend)
+    this.atmosphere(this.weather)
     this.renderer.setSize(w, h, false)
     // Re-create framebuffer attachments when changing MSAA, even when the
     // window happens to have the exact same resolution at two quality levels.
@@ -255,6 +282,13 @@ export class Painter {
     this.u.pixel.value.set(1 / w, 1 / h)
     this.u.lens.value = 0.5 / Math.tan((this.camera.fov * PI) / 360)
     this.dirty = true
+  }
+  setLens(blend) {
+    this.walkBlend = this.u.streetView.value = blend
+    const f = clamp(Math.pow(1.55 / this.camera.aspect, 0.74), 1, 2.2)
+    this.camera.fov = lerp(26 * f, Math.min(85, 60 * f), blend)
+    this.camera.updateProjectionMatrix()
+    this.u.lens.value = 0.5 / Math.tan((this.camera.fov * PI) / 360)
   }
   view(target, distance, pitch, yaw) {
     let c = this.camera

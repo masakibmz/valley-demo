@@ -740,6 +740,159 @@ async function run() {
       'v2 · pixel picking, click protection, stroke undo, local cuts, keyboard and button demolition',
       retired
     )
+    // Habitat, wet-weather rendering and road-level photography.
+    await action('menu')
+    await action('demo')
+    await page.evaluate(() => bell.snap(0, false, true))
+    const habitat = await page.evaluate(() => {
+      const e = bell,
+        w = e.garden.wild
+      const q = w.birds.find((b) => !b.flight)
+      if (q) w.spook(q.pos, 0.69)
+      const startled = w.birds.filter((b) => b.flight).length
+      let landings = 0,
+        dry = 0,
+        near = 100,
+        perched = 0
+      const origin = w.ducks[0]?.pos.clone()
+      for (let i = 0; i < 549; i++) {
+        e.garden.tick((e.simTime += 1 / 30), 1 / 30)
+        for (const d of w.ducks) {
+          if (!w.safe(d.pos.x, d.pos.z)) dry++
+          for (const b of e.life.boats) near = Math.min(near, d.pos.distanceTo(b.obj.position))
+        }
+        if (i > 200 && q && !q.flight) landings++
+        if (w.birds.some((b) => !b.flight && b.site.roof)) perched++
+      }
+      return {
+        ducks: w.ducks.length,
+        birds: w.birds.length,
+        travel: w.ducks[0]?.pos.distanceTo(origin),
+        dry,
+        near,
+        perched,
+        landings,
+        startled,
+      }
+    })
+    assert.ok(
+      habitat.ducks >= 2 &&
+        habitat.birds >= 2 &&
+        habitat.travel > 0.18 &&
+        habitat.dry === 0 &&
+        habitat.near > 0.625 &&
+        habitat.perched > 0 &&
+        habitat.landings > 0 &&
+        habitat.startled > 0,
+      JSON.stringify(habitat)
+    )
+    await touch(await at(3.663, -1.936, 0))
+    assert.ok(
+      await page.evaluate(
+        () =>
+          bell.art.u.splashes.value.some((p) => p.z > bell.simTime - 0.88) &&
+          bell.air.bursts.some((b) => b.liquid)
+      )
+    )
+    await action('clock')
+    const weather = async (key) => page.locator('[data-weather="' + key + '"]').click()
+    await weather('mist')
+    assert.ok(
+      await page.evaluate(() => bell.art.u.fogStrength.value > 1.5 && bell.art.u.humidity.value === 1)
+    )
+    await weather('rain')
+    await set('hours', 19.24)
+    const rainy = await page.evaluate(() => [
+      bell.map.weather,
+      bell.art.u.rain.value,
+      bell.art.drops.geometry.drawRange.count,
+      bell.art.u.lit.value,
+    ])
+    assert.ok(rainy[0] === 'rain' && rainy[1] === 1 && rainy[2] > 0 && rainy[3] > 0.75)
+    await page.reload()
+    await ready()
+    assert.equal(await page.evaluate(() => bell.map.weather), 'rain')
+    await action('walk')
+    await page.waitForFunction(() => bell.walking?.travel > 0.26 && bell.art.walkBlend === 1)
+    await action('pauseWalk')
+    const still = await page.evaluate(() => bell.walking.travel)
+    await page.waitForTimeout(157)
+    assert.equal(await page.evaluate(() => bell.walking.travel), still)
+    const hike = await page.evaluate(() => {
+      const e = bell,
+        w = e.walking,
+        home = w.home.distance
+      w.toggle()
+      const eye = e.art.camera.position.y
+      let highest = eye,
+        low = Infinity,
+        clipped = 0
+      for (let j = 0; j < 326; j++) {
+        e.view(1 / 30)
+        const p = e.art.camera.position
+        highest = Math.max(highest, p.y)
+        low = Math.min(low, p.y - e.field.at(p.x, p.z))
+        if (e.life.network.ground.inside(p.x, p.z)) clipped++
+      }
+      return { travel: w.travel, change: highest - eye, low, clipped, home }
+    })
+    assert.ok(
+      hike.travel > 9.6 && hike.change > 1 && hike.low > 0.373 && !hike.clipped,
+      JSON.stringify(hike)
+    )
+    await press('Escape')
+    await page.waitForFunction(() => !bell.walking && bell.art.walkBlend === 0)
+    assert.ok(Math.abs((await page.evaluate(() => bell.cur.distance)) - hike.home) < 0.046)
+    assert.equal((await stats()).gl, 0)
+    console.log('v2 · wildlife, splash, weather, staircase walk and smooth return', habitat, hike)
+    const navigation = await page.evaluate(() => {
+      const e = bell
+      e.replace({
+        version: 1,
+        next: 509,
+        blank: true,
+        buildings: [],
+        trees: [],
+        props: [],
+        paths: [],
+        walls: [],
+        hour: 10,
+        brushes: [
+          {
+            id: 58,
+            type: 'water',
+            r: 2.61,
+            pts: Array.from({ length: 34 }, (_, i) => ({ x: 0, z: i * 0.43 - 7.43, f: 1 })),
+          },
+        ],
+      })
+      let failures = 0,
+        minBoat = 100,
+        minDuck = 100,
+        near = 0
+      const w = e.garden.wild
+      for (let i = 0; i < 2016; i++) {
+        e.garden.tick((e.simTime += 1 / 30), 1 / 30)
+        for (const d of w.ducks) {
+          if (!w.safe(d.pos.x, d.pos.z)) failures++
+          for (const q of w.ducks) if (d !== q) minDuck = Math.min(minDuck, d.pos.distanceTo(q.pos))
+          for (const b of e.life.boats) {
+            const m = d.pos.distanceTo(b.obj.position)
+            minBoat = Math.min(minBoat, m)
+            if (m < 1.8) near++
+          }
+        }
+      }
+      return { failures, near, minBoat, minDuck, ducks: w.ducks.length, boats: e.life.boats.length }
+    })
+    assert.ok(
+      navigation.ducks === 3 &&
+        navigation.boats === 1 &&
+        navigation.failures === 0 &&
+        navigation.minBoat > 0.861,
+      JSON.stringify(navigation)
+    )
+    console.log('v2 · boat avoidance on a narrow channel', navigation)
     assert.equal(problems.length, 0, problems.slice(0, 3).join('\n'))
     console.log('PASS · offline, mouse, brushes, animation, village life, save/load, 4K, WebGL')
   } finally {

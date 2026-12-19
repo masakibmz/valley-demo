@@ -470,6 +470,19 @@ export function woodland(scene, mat, field, blank) {
     if (z > 4 && rad < 16) s *= 0.763
     ;(buckets[key] ??= []).push({ x, z, s, type, a: r(0, tau) })
   }
+  if (!blank)
+    for (let j = 0; j < 19; j++) {
+      const x = 0.714 + sin(j * 3.454) * 1.714,
+        z = 18.47 + j * 0.334
+      const key = j % 2 ? 100 : 102
+      ;(buckets[key] ??= []).push({
+        x,
+        z,
+        type: j % 2 ? 'sage' : 'pine',
+        s: 0.696 + 0.436 * noise(x, z),
+        a: j,
+      })
+    }
   for (let j in buckets) {
     const set = buckets[j],
       o = treeMesh(mat, { id: 751 + Number(j), type: set[0].type }, Number(j) >= 100 ? 2 : 1)
@@ -608,7 +621,7 @@ export function peaks(scene, mat) {
     r = rng(7033)
   for (let k = 0; k < 3; k++) {
     let n = 177,
-      R = 29 + 14 * k
+      R = 37 + 14 * k
     const heights = []
     for (let i = 0; i < n; i++) {
       const a = (i * tau) / n,

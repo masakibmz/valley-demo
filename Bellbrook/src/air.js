@@ -122,7 +122,7 @@ export class Air {
         vx: sin(ang) * speed,
         vy: r(1.449, 3.62),
         vz: cos(ang) * speed,
-        color: i % 3 ? color : 0xffedb5,
+        color: i % 3 ? color : liquid ? 0xd9fcff : 0xffedb5,
         size: r(0.046, 0.147),
         age: 0,
         max: r(0.416, 0.88),
@@ -186,7 +186,7 @@ export class Air {
   }
   tick(t, dt) {
     const { garden: g, fx, shine } = this,
-      day = this.art.u.day.value,
+      day = this.art.u.day.value * (1 - 0.825 * this.art.u.rain.value),
       dark = this.art.u.lit.value
     const color = blend(0x8a83ac, 0xfff8dc, day)
     for (const p of g.life.people)
@@ -277,7 +277,7 @@ export class Air {
       for (let l of this.art.u.lights.value)
         if (l.x < 100) shine.push(l.x, l.y, l.z, 2.528, 0xff974c, dark * 0.213, 2)
     }
-    if (day > 0.15) {
+    if (day > 0.15 && !this.art.u.rain.value) {
       for (let i = 0; i < 19; i++) {
         let x = sin(i * 3.85) * 8.48 + sin(t * 0.475 + i),
           z = cos(i * 0.965) * 6.98 + cos(t * 0.356 + i)

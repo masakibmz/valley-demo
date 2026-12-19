@@ -8,6 +8,7 @@ uniform float highlight;
 uniform vec2 stepAO;
 uniform vec2 pixel;
 uniform float focus;
+uniform float streetView;
 uniform float lens;
 uniform float bokeh;
 uniform float day;
@@ -27,6 +28,7 @@ void main(){
  float blur=clamp(diff-.073,0.,.86);
  float amount=(smoothstep(.0,.521,blur)*.0057+trim*smoothstep(.012,.275,diff)*.0037)*bokeh;
  amount*=z<focus?.87:1.;
+ amount*=1.-streetView*.81;
  vec2 unit=vec2(pixel.x/pixel.y,1.);
  vec3 center=read(uv);
  vec3 color=center;

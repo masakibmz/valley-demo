@@ -646,6 +646,8 @@ export class Village {
         this.choose(p)
       }
       p.body.obj.visible = true
+      const near =
+        this.art.walkBlend > 0.39 ? smooth(0.183, 0.542, dist(this.art.camera.position, p.pos)) : 1
       let aim = 0,
         attention = 0
       if (p.mode === 'walk' && !dark) {
@@ -678,7 +680,7 @@ export class Village {
         p.mode === 'rest' ? (p.seat?.tea ? 'tea' : 'sit') : p.wave > 0 ? 'wave' : p.mode,
         p.mode === 'walk' && !greeting,
         facing,
-        p.visible * spring(min(1, p.age / 0.836)),
+        near * p.visible * spring(min(1, p.age / 0.836)),
         attention,
         greeting
       )

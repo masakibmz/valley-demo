@@ -13,6 +13,8 @@ uniform vec3 brush;
 uniform vec3 brushHue;
 uniform float brushLife;
 uniform vec2 wakes[4];
+uniform vec2 ducks[3];
+uniform vec3 splashes[5];
 varying vec3 pos;
 varying vec3 norm;
 varying vec3 pigment;
@@ -66,6 +68,36 @@ vec3 water(vec3 p,vec3 eye,float light){
  for(int i=0;i<4;i++){
   float d=length(x-wakes[i]);
   lines+=smoothstep(.06,.0,abs(fract(d*2.2-clock*.86)-.5))*smoothstep(1.53,.27,d)*.88;
+ }
+ for(int i=0;i<3;i++){
+   float d=length(x-ducks[i]);
+   float u=fract(d*3.51-clock*.944);
+   lines+=(1.-smoothstep(.023,.147,abs(u-.5)))*(1.-smoothstep(.137,.73,d))*.831;
+ }
+ for(int i=0;i<5;i++){
+   float age=clock-splashes[i].z;
+   if(age>=0.&&age<1.88){
+      float d=length(x-splashes[i].xy);
+      float q=d-age*1.25;
+      float rip=1.-smoothstep(.019,.059,abs(q));
+      rip+=.71*(1.-smoothstep(.006,.044,abs(q+.263)));
+      lines+=rip*(1.-smoothstep(.185,1.82,age))*smoothstep(.01,.098,d);
+   }
+ }
+ if(rain>.001){
+    // Two grids with unrelated orientations break up the repeated droplets.
+    vec2 grid=x*1.42;
+    for(int j=0;j<2;j++){
+      vec2 cell=floor(grid);
+      float seed=noise(cell+.5);
+      float age=fract(clock*(.57+.42*seed)+seed*12.);
+      vec2 q=fract(grid)-.5-.27*vec2(seed-.5,noise(cell+33.5)-.5);
+      float d=length(q);
+      float line=1.-smoothstep(.006,.032+min(.039,fwidth(d)),abs(d-age*.328));
+      lines+=rain*line*.601*(1.-smoothstep(.075,.665,age));
+      grid=mat2(.738,.871,-.871,.738)*grid+36.51;
+    }
+    pool=mix(pool,sky,.124*rain);
  }
  float sunband=pow(max(.0,dot(normalize(-eye.xz),normalize(sunDir.xz))),18.);
  pool+=mix(vec3(.18,.33,.48),vec3(.94,1.,1.),day)*(max(foam*.55,lines*.58)+glitter*(.4+sunband+.66*light));
@@ -185,6 +217,12 @@ void main(){
  if(k==6||k==11){
   vec3 glow=(k==11?vec3(1.53,1.06,.50):vec3(1.345,.838,.377))*(.94+.06*sin(pos.x*32.+pos.y*36.));
   color=mix(color+vec3(.125,.125,.145),glow,k==11?.35+lit*.65:lit);
+ }
+ if(rain>.001&&(k==8||k==22||k==2||k==1||k==23||k==3)){
+   float wet=rain*smoothstep(.11,.86,n.y)*(.443+.55*noise(uv*3.31));
+   color*=1.-.176*wet;
+   float sheen=pow(max(0.,dot(n,normalize(eye+sunDir))),12.);
+   color+=wet*(.142*sheen+.23*edge+.042*lit)*air;
  }
  if(k==12)color=water(pos,eye,direct);
  if(k==16)color+=.17+.08*sin(clock*3.5+pos.x*3.+pos.z);

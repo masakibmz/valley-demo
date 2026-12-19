@@ -1,6 +1,7 @@
 import { demo } from './valley'
 
 import { labels, modes, tools, saveText, setting } from './editor'
+import { weatherNames } from './weather'
 import { icon } from './icons'
 import { Handles } from './gizmos'
 const tag = (key, label, symbol = key, pos = 'below', cls = 'utility') =>
@@ -49,11 +50,12 @@ export class Interface {
     <button data-act="menu" class="brand" aria-label="铃溪谷 · 山谷菜单">${icon('crest')}<span>铃溪谷</span>${icon('down')}</button>
     <button data-act="clock" class="clock" aria-label="调节时间"></button>
     <div class="right"><div class="tools history">${tag('undo', '撤销  Ctrl Z')}${tag('redo', '重做  Ctrl Y')}</div>
-    <div class="tools">${tag('home', '回到全景  F')}${tag('audio', '声音  M')}${tag('photo', '拍照  P')}${tag('help', '操作手册')}</div>
+    <div class="tools">${tag('home', '回到全景  F')}${tag('walk', '漫步  V')}${tag('audio', '声音  M')}${tag('photo', '拍照  P')}${tag('help', '操作手册')}</div>
     </div>
    </header>
    <div class="dock hud">
     <div id="tray"></div>
+    <div id="stroll" class="subtools"></div>
     <div id="paint">${tools.map((k, i) => tag(k, labels[k] + '  ' + (i === 5 ? 'X' : i + 1), k, 'above', 'paint ' + k)).join('')}</div>
    </div>
    <div class="hints hud" id="hints"><span>右键旋转</span><i></i><span>中键平移</span><i></i><span>滚轮缩放</span></div>
@@ -119,13 +121,38 @@ export class Interface {
     this.syncSound()
     setTimeout(() => this.$('#hints').classList.add('gone'), 8250)
   }
+  walkControls() {
+    const w = this.editor.walking
+    this.root.classList.toggle('strolling', !!w)
+    this.$('[data-act="walk"]').setAttribute('aria-pressed', String(!!w && !w.exit))
+    this.$('#stroll').innerHTML = w
+      ? (w.line.length > 1
+          ? '<button data-act="pauseWalk" class="option">' +
+            icon(w.auto ? 'pause' : 'play') +
+            (w.auto ? '停一停' : '继续走') +
+            '</button>'
+          : '<span>W A S D　漫步</span>') +
+        '<button data-act="leaveWalk" class="option on">' +
+        icon('left') +
+        '回全景</button>'
+      : ''
+  }
   showClock() {
     const e = this.editor,
       n = e.map.hour
     const text = hourLabel(n)
-    if (text !== this.clockText) {
-      this.$('.clock').innerHTML = icon(n < 5.8 || n > 18.74 ? 'moon' : 'sun') + '<span>' + text + '</span>'
-      this.clockText = text
+    if (text + e.map.weather !== this.clockText) {
+      this.$('.clock').innerHTML =
+        icon(e.map.weather === 'clear' ? (n < 5.8 || n > 18.74 ? 'moon' : 'sun') : e.map.weather) +
+        '<span>' +
+        text +
+        '</span>'
+      this.clockText = text + e.map.weather
+      for (const b of this.root.querySelectorAll('[data-weather]')) {
+        const on = b.getAttribute('data-weather') === e.map.weather
+        b.classList.toggle('on', on)
+        b.setAttribute('aria-pressed', String(on))
+      }
     }
     if (this.$('#hours')) {
       this.$('#stamp').textContent = text
@@ -155,7 +182,13 @@ export class Interface {
     this.$('#hints').classList.add('gone')
     let content = ''
     if (k === 'time') {
-      content = `<div class="day">${icon('moon')}<input id="hours" type="range" aria-label="昼夜时间" min="0" max="24" step="0.02" value="${e.map.hour}">${icon('sun')}<b id="stamp"></b><button id="cycle" data-act="auto"></button></div>`
+      content = `<div class="day">${icon('moon')}<input id="hours" type="range" aria-label="昼夜时间" min="0" max="24" step="0.02" value="${e.map.hour}">${icon('sun')}<b id="stamp"></b><button id="cycle" data-act="auto"></button></div>
+      <div class="weather">${Object.entries(weatherNames)
+        .map(
+          ([key, label]) =>
+            `<button data-act="weather" data-weather="${key}" class="option ${e.map.weather === key ? 'on' : ''}" aria-pressed="${e.map.weather === key}">${icon(key === 'clear' ? 'sun' : key)}${label}</button>`
+        )
+        .join('')}</div>`
     } else if (k === 'erase') {
       content =
         '<span class="erasetext">断路范围</span><div class="ruler">' +
@@ -270,7 +303,9 @@ export class Interface {
     <li>${icon('forest')}<div><b>林木</b>沿着草地刷出树林。按住 Shift 滚动滚轮调笔刷大小。</div></li>
     <li>${icon('build')}<div><b>营造</b>拖出屋脊，滚轮调高度。拉塔时上移增高，横移增宽。改造时拖箭头调尺寸，底环搬动和旋转，点墙面切换门窗。也可用 Shift 搬家、Alt 旋转、Ctrl 调进深。选好瓦色再点屋顶可换色。R 转向。</div></li>
     <li>${icon('road')}<div><b>小径</b>先拉一截石墙，再画条路穿过它。陡坡会长出石阶，横跨水面则架起桥梁。</div></li>
-    <li>${icon('time')}<div><b>日光</b>拖到傍晚看看亮灯的窗。入夜后，居民会沿路回家。</div></li>
+    <li>${icon('time')}<div><b>日光</b>拖太阳调光，切换晴天、薄雾或微雨。入夜后，居民会沿路回家。</div></li>
+    <li>${icon('walk')}<div><b>漫步</b>V 沿路漫步，拖动环顾，空格停步，W、S 前进后退。Esc 返回。收笔后可轻点水面。</div></li>
+    <li>${icon('erase')}<div><b>拆除</b>点拆建筑和墙，拖擦树木、摆件和局部路段。改造时也能按 Delete。</div></li>
    </ul>
    ${line()}<div class="keys"><span>右键旋转 · 中键平移 · 滚轮缩放</span><span>双击聚焦 · F 全景 · H 隐藏界面</span><span>1–5 选笔 · X 移除 · Esc 收笔 · Ctrl Z 撤销</span></div>`
     this.panel.innerHTML = `<section class="paper ${kind}"><div class="panelhead"><h2>${title}</h2><button data-act="close" aria-label="关闭">${icon('close')}</button></div>${content}</section>`
@@ -286,6 +321,20 @@ export class Interface {
       case 'mode':
         e.use(e.tool, b.dataset.name)
         break
+      case 'walk':
+        this.closePanel()
+        e.walk()
+        break
+      case 'pauseWalk':
+        e.walking?.toggle()
+        break
+      case 'leaveWalk':
+        if (e.walking) e.walking.exit = true
+        break
+      case 'weather':
+        e.setWeather(b.dataset.weather)
+        e.audio.ping('ui')
+        break
       case 'auto':
         e.auto = !e.auto
         this.showClock()
@@ -300,7 +349,8 @@ export class Interface {
         break
       }
       case 'home':
-        e.snap(0, false)
+        if (e.walking) e.walking.exit = true
+        else e.snap(0, false)
         this.closePanel()
         break
       case 'undo':

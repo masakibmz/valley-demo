@@ -938,3 +938,54 @@ input[type='range']:hover::-webkit-slider-thumb {
   font-size: 13px;
   font-weight: 600;
 }
+
+.weather,
+#stroll {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+.weather {
+  border-left: 1px solid var(--line);
+  padding: 0 3px 0 9px;
+}
+.weather .option,
+#stroll .option {
+  gap: 5px;
+  padding: 0 11px;
+}
+.weather svg,
+#stroll svg {
+  width: 16px;
+  height: 16px;
+}
+#stroll:empty,
+.strolling #paint,
+.strolling #hints,
+.strolling .history {
+  display: none;
+}
+#stroll span {
+  padding: 0 10px;
+  font-size: 12px;
+}
+.strolling [data-act='walk'] {
+  background: #826445;
+  color: #fff8e9;
+}
+@media (max-width: 750px) {
+  .weather {
+    border: 0;
+  }
+}
+@media (max-width: 401px) {
+  header [data-act='help'] {
+    display: none;
+  }
+  .tools {
+    padding: 2px;
+  }
+  .utility {
+    width: 26px;
+  }
+}

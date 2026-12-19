@@ -27,6 +27,8 @@ import { cascades } from './garden'
 import { furnish } from './furniture'
 import { Air } from './air'
 import { Music } from './sound'
+import { Walk } from './walk'
+import { weatherNames } from './weather'
 import { Eraser } from './eraser'
 import { snapAnchor } from './walls'
 import { fittingNames, hitFitting, nextFitting } from './joinery'
@@ -103,6 +105,7 @@ export function validate(data) {
     typeof data.blank !== 'boolean'
   )
     throw Error('map')
+  if (data.weather !== undefined && !Object.hasOwn(weatherNames, data.weather)) throw Error('weather')
   const coord = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.z) && abs(p.x) < 40 && abs(p.z) < 40
   const num = (x, max = 20) => Number.isFinite(x) && x > 0 && x <= max
   const ids = new Set()
@@ -187,6 +190,7 @@ export class Editor {
     this.canvas = canvas
     this.garden = new World(art, startupMap())
     this.life = this.garden.life
+    this.walking = null
     this.eraser = new Eraser(this)
     this.air = new Air(this.garden)
     this.audio = new Music(loadSetting('sound', true))
@@ -318,6 +322,7 @@ export class Editor {
     a.target.y = max(0.77, a.target.y)
   }
   snap(index = 0, hour = true, instant = false) {
+    this.walking?.close()
     const [xyz, d, pitch, yaw, time] = presets[index]
     const { aim, cur } = this
     aim.target.set(...xyz)
@@ -334,12 +339,22 @@ export class Editor {
     }
     if (hour) this.setDay(time)
   }
+  setWeather(value) {
+    if (!Object.hasOwn(weatherNames, value)) return
+    this.map.weather = value
+    this.art.atmosphere(value)
+    this.art.setDay(this.map.hour)
+    this.art.dirty = true
+    this.ui?.showClock()
+    this.save()
+  }
   setDay(h) {
     this.map.hour = clamp(h, 0, 24)
     this.art.setDay(this.map.hour)
     this.ui?.showClock()
   }
   use(tool = '', mode = null) {
+    if (tool && tool !== 'time') this.walking?.close()
     if (this.gesture) this.cancel()
     this.ui?.handles.reset()
     this.eraser.clear()
@@ -367,6 +382,7 @@ export class Editor {
     this.save()
   }
   restore(side) {
+    this.walking?.close()
     this.finishStroke()
     if (this.gesture) this.cancel()
     const a = side === 'undo' ? this.past : this.future,
@@ -384,6 +400,7 @@ export class Editor {
     this.save()
   }
   replace(map) {
+    this.walking?.close()
     this.finishStroke()
     if (this.gesture) this.cancel()
     const before = JSON.stringify(this.map)
@@ -408,7 +425,25 @@ export class Editor {
       this.ui?.toast('无法读取，请选择从铃溪谷导出的 JSON 存档')
     }
   }
+  walk() {
+    if (this.capture) return
+    if (this.gesture) this.cancel()
+    if (this.walking) {
+      this.walking.exit = !this.walking.exit
+      this.ui?.walkControls()
+      return
+    }
+    this.finishStroke()
+    this.use('')
+    this.walking = new Walk(this)
+    this.ui?.walkControls()
+    this.ui?.toast(
+      this.walking.auto ? '沿小路漫步　拖动环顾，空格停步' : '拖动环顾　W A S D 自由漫步',
+      2414
+    )
+  }
   view(dt) {
+    if (this.walking) return this.walking.render(dt)
     const { cur: c, aim: a } = this
     const f = 1 - exp(-dt * 14.8)
     const lateral = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0)
@@ -489,7 +524,18 @@ export class Editor {
         target = p
       }
     }
-    if (!target) return
+    if (!target) {
+      const p = this.ground(x, y)
+      if (p && this.field.at(p.x, p.z) < -0.024 && !this.tool) {
+        const clicked = this.art.picker.pick(this, x, y)
+        if (clicked && clicked.distance < camera.position.distanceTo(p)) return
+        this.art.splash(p, this.simTime)
+        this.air.burst(p, 0xa4e6f4, 12, 0.137, true)
+        this.garden.wild.spook(p, 1.65)
+        this.audio.ping('water', true)
+      }
+      return
+    }
     const near = this.pick(x, y, ['buildings', 'walls', 'trees'])
     if (
       near &&
@@ -527,13 +573,18 @@ export class Editor {
       this.art.u.brush.value.z = -1
     })
     el.addEventListener('dblclick', (e) => {
-      if (['orbit', 'sun'].includes(this.mode) && e.button === 0) this.focus(e.clientX, e.clientY)
+      if (!this.walking && ['orbit', 'sun'].includes(this.mode) && e.button === 0)
+        this.focus(e.clientX, e.clientY)
     })
     el.addEventListener(
       'wheel',
       (e) => {
         e.preventDefault()
         let d = clamp(e.deltaY * (e.deltaMode === 1 ? 18 : 1), -210, 210)
+        if (this.walking) {
+          this.walking.speed = clamp(this.walking.speed - d * 0.00126, 0.34, 2.48)
+          return
+        }
         if (this.gesture?.kind === 'build' && ['tower', 'house'].includes(this.gesture.o.type)) {
           this.gesture.extra += -d * 0.00367
           this.gesture.dirty = true
@@ -590,6 +641,13 @@ export class Editor {
     }
     if (mod || e.altKey) return
     if (k === 'Escape') {
+      if (this.walking) {
+        this.ui?.close()
+        if (this.gesture) this.cancel()
+        this.walking.exit = true
+        this.ui?.walkControls()
+        return
+      }
       if (this.gesture) this.cancel()
       else if (!this.ui?.close()) this.use('')
       return
@@ -598,6 +656,14 @@ export class Editor {
     this.keys.add(k)
     if (k === 'Space') e.preventDefault()
     if (e.repeat) return
+    if (k === 'KeyV') {
+      this.walk()
+      return
+    }
+    if (this.walking && k === 'Space') {
+      this.walking.toggle()
+      return
+    }
     if (k.startsWith('Digit') && Number(e.key) >= 1 && Number(e.key) <= 5)
       this.use(tools[Number(e.key) - 1])
     if ((k === 'Delete' || k === 'Backspace') && this.mode === 'adjust') {
@@ -617,7 +683,10 @@ export class Editor {
     }
     if (k === 'KeyH') this.ui?.hide()
     if (k === 'KeyP') this.ui?.photo()
-    if (k === 'KeyF' || k === 'Home') this.snap(0, false)
+    if (k === 'KeyF' || k === 'Home') {
+      if (this.walking) this.walking.exit = true
+      else this.snap(0, false)
+    }
     if (k === 'KeyM') this.ui?.sound()
     if (k === 'BracketLeft') this.sizeBy(-0.164)
     if (k === 'BracketRight') this.sizeBy(0.164)
@@ -666,6 +735,7 @@ export class Editor {
       this.gesture = null
       return
     }
+    this.garden.wild.spook(hit, this.size + 1.83)
     g.start = hit
     g.last = hit.clone()
     g.before = JSON.stringify(this.map)
@@ -763,7 +833,9 @@ export class Editor {
     if (!g || e.pointerId !== g.id) return
     const dx = x - g.lastX,
       dy = y - g.lastY
-    if (g.kind === 'orbit') {
+    if (this.walking && (g.kind === 'pan' || g.kind === 'orbit')) {
+      this.walking.lookBy(dx, dy)
+    } else if (g.kind === 'orbit') {
       this.aim.yaw -= dx * 0.00591
       this.aim.pitch = clamp(this.aim.pitch + dy * 0.00443, 0.154, 1.426)
     } else if (g.kind === 'pan') {
@@ -843,6 +915,7 @@ export class Editor {
     }
   }
   sweep(p, prev, r) {
+    this.garden.wild.spook(p, r + 1.63)
     const u = this.art.u,
       dx = p.x - prev.x,
       dz = p.z - prev.z,

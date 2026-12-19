@@ -16,6 +16,7 @@ import { trail, roadMesh, wallMesh, pathMask } from './roads'
 import { wallFrame, wallAt, wallNear, jointsFor, courtyard } from './walls'
 import { furnish } from './furniture'
 import { facadePlan } from './joinery'
+import { Wildlife } from './wildlife'
 import { Village } from './life'
 export const layers = ['buildings', 'trees', 'walls', 'props', 'paths']
 export class World {
@@ -31,6 +32,7 @@ export class World {
     this.back = peaks(scene, material)
     this.lawn = grassLand(scene, material)
     this.life = new Village(art)
+    this.wild = new Wildlife(this)
     this.time = 0
     this.root = new T.Group()
     scene.add(this.root)
@@ -290,6 +292,9 @@ export class World {
     this.fillLights()
     this.life.refresh(map, this.paths, field, reset, remodel ? null : change)
     this.art.dirty = true
+    map.weather ??= 'clear'
+    this.wild.refresh(reset)
+    this.art.atmosphere(map.weather)
     this.art.setDay(map.hour)
   }
   refreshPatches() {
@@ -456,6 +461,7 @@ export class World {
       return k < 1
     })
     this.life.tick(t, dt, this.map.hour)
+    this.wild.tick(t, dt)
   }
 }
 function hypotXZ(p, x, z) {

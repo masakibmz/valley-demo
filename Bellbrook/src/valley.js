@@ -45,8 +45,10 @@ export function landform(x, z, blank = false) {
     0.36 * bump(x, z, -7, 3, 5, 3)
   grass += (4.1 + m * 1.56 + n * 0.63) * smooth(1.17, 0.64, hypot((x - 2.2) / 9.8, (z + 15) / 6.64))
   grass += 1.5 * smooth(1.5, 0.53, hypot((x - 10) / 4.46, (z + 10) / 5.7))
-  const c = stream(z),
-    w = radius(z)
+  // Round a wooded headland before the distant river meets the sky.
+  const bend = smooth(13.7, 22.9, z)
+  const c = stream(z) - 5.16 * bend,
+    w = radius(z) - 1.22 * bend
   let bank = abs(x - c) - w + n * 0.32 + m * 0.38
   let low = 0.96 + outer * 0.96
   grass = lerp(
