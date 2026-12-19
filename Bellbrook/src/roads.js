@@ -190,9 +190,9 @@ export function wallMesh(mat, o, paths, field, animate = null, joints = []) {
   return mesh
 }
 export function trail(path, field, buildings = []) {
-  let nodes = sampleLine(path.pts, 0.187).map((p) => point(p.x, p.z))
+  let nodes = (path.cut ? path.pts : sampleLine(path.pts, 0.187)).map((p) => point(p.x, p.z))
   // Keep endpoints in place while removing high frequency bends where the mouse hits a bank.
-  for (let j = 0; j < 4; j++) {
+  for (let j = 0; j < (path.cut ? 0 : 4); j++) {
     const src = nodes
     nodes = src.map((p, i) =>
       i && i < src.length - 1 ? tween(p, tween(src[i - 1], src[i + 1], 0.5), 0.584) : p

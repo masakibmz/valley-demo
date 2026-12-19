@@ -130,6 +130,13 @@ export class Music {
     voice.start(start)
     voice.stop(start + 0.18)
   }
+  demolish(material, size = 1) {
+    if (!this.ctx || !this.enabled) return
+    const f = material === 'leaf' ? 3600 : material === 'wood' ? 657 : 1131
+    this.dust(f / Math.max(0.9, size * 0.56), 0.212, 0.216)
+    this.dust(f * 2.21, 0.119, 0.156)
+    if (material === 'stone') this.dust(277, 0.303, 0.31)
+  }
   ping(type = 'ui', end = false) {
     if (!this.ctx || !this.enabled) return
     const t = this.ctx.currentTime

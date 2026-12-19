@@ -31,7 +31,7 @@ const descriptions = {
   path: '拖着画路，穿墙成拱，遇水成桥',
   wall: '自由画弧，靠近墙角或圆塔吸附，穿路开拱',
   fence: '沿地形弯曲，回到起点合围成院',
-  erase: '点选房屋、树木、道路或摆件移除',
+  erase: '点拆楼墙，拖擦花木与小物，局部擦断小路',
   sun: '拖动太阳，或让时间自动流动',
 }
 const format = (x) => String(Math.floor(x)).padStart(2, '0')
@@ -156,7 +156,16 @@ export class Interface {
     let content = ''
     if (k === 'time') {
       content = `<div class="day">${icon('moon')}<input id="hours" type="range" aria-label="昼夜时间" min="0" max="24" step="0.02" value="${e.map.hour}">${icon('sun')}<b id="stamp"></b><button id="cycle" data-act="auto"></button></div>`
-    } else if (k !== 'erase') {
+    } else if (k === 'erase') {
+      content =
+        '<span class="erasetext">断路范围</span><div class="ruler">' +
+        icon('diameter') +
+        '<input id="radius" type="range" aria-label="断路范围" min=".63" max="1.81" step=".01" value="' +
+        e.size +
+        '"><small id="radiusValue">' +
+        e.size.toFixed(1) +
+        '</small></div>'
+    } else {
       content = modes[k]
         .map(
           (s) =>

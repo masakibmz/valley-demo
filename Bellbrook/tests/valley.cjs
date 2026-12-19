@@ -605,6 +605,141 @@ async function run() {
       table,
       eco
     )
+    // The red outline comes from a depth-tested picking pass, including foliage cutouts.
+    const hoverAt = async (q, type) => {
+      await page.mouse.move(q.x, q.y)
+      await page.waitForFunction(
+        (type) =>
+          bell.eraser.hover?.type === type &&
+          bell.art.u.highlight.value === 1 &&
+          bell.eraser.x === bell.pointer.x &&
+          bell.eraser.y === bell.pointer.y,
+        type
+      )
+      return page.evaluate(() => [bell.eraser.hover.pair.o.id, bell.ui.handles.tag.textContent])
+    }
+    const block = [
+      { ...home, x: -2.76, z: 0.12, h: 2.78 },
+      { ...home, id: 12, x: 2.88, z: 0.26, h: 2.66 },
+    ]
+    await blankScene({ buildings: block })
+    await press('x')
+    const leftHouse = await at(-2.76, 0.12, 2.37)
+    const rightHouse = await at(2.88, 0.26, 2.37)
+    assert.deepEqual(await hoverAt(leftHouse, 'house'), [11, '花屋 · 点拆'])
+    await drag(leftHouse, rightHouse, 5)
+    assert.deepEqual(await page.evaluate(() => [bell.map.buildings.length, bell.past.length]), [2, 0])
+    await touch(leftHouse)
+    const retired = await page.evaluate(() => {
+      const q = bell.garden.retiring[0]
+      return {
+        life: q?.duration,
+        stillDrawn: !!q?.pivot.parent,
+        count: bell.map.buildings.length,
+        tiles: bell.air.bursts.filter((b) => b.kind === 7).length,
+      }
+    })
+    assert.ok(
+      retired.life >= 0.25 &&
+        retired.life <= 0.38 &&
+        retired.stillDrawn &&
+        retired.count === 1 &&
+        retired.tiles > 7,
+      JSON.stringify(retired)
+    )
+    await press('Control+z')
+    assert.deepEqual(
+      await page.evaluate(() => [bell.map.buildings.length, bell.garden.retiring.length]),
+      [2, 0]
+    )
+    const row = [-4.62, -1.58, 1.57, 4.63].map((x, i) => ({
+      id: 21 + i,
+      type: 'cherry',
+      x,
+      z: 2.27,
+      s: 1.06,
+      a: 0,
+    }))
+    await blankScene({ trees: row, buildings: block })
+    await press('x')
+    const cherries = await Promise.all(row.map((o) => at(o.x, o.z, 2.65)))
+    for (let j = 0; j < row.length; j++)
+      assert.deepEqual(await hoverAt(cherries[j], 'cherry'), [row[j].id, '樱花 · 拖擦'])
+    await drag(cherries[0], cherries.at(-1), 2)
+    assert.deepEqual(
+      await page.evaluate(() => [bell.map.trees.length, bell.map.buildings.length, bell.past.length]),
+      [0, 2, 1]
+    )
+    await press('Control+z')
+    assert.equal((await stats()).trees, 4)
+    await blankScene({ walls: [{ id: 31, p: { x: -4, z: 0 }, q: { x: 4, z: 0 }, h: 1.74, fence: false }] })
+    await press('x')
+    const masonryAt = await at(0, 0, 1.43)
+    assert.deepEqual(await hoverAt(masonryAt, 'wall'), [31, '石墙 · 点拆'])
+    await drag(masonryAt, await at(3, 0, 1.43), 4)
+    assert.equal(await page.evaluate(() => bell.map.walls.length), 1)
+    await touch(masonryAt)
+    assert.equal(await page.evaluate(() => bell.map.walls.length), 0)
+    await blankScene({ props: [{ id: 32, type: 'bench', x: 0, z: 0, a: 0 }] })
+    await press('x')
+    const chairAt = await at(0, 0, 1.03)
+    await hoverAt(chairAt, 'bench')
+    await page.mouse.down()
+    await page.waitForFunction(() => bell.map.props.length === 0)
+    await press('Escape')
+    await page.mouse.up()
+    assert.deepEqual(
+      await page.evaluate(() => [bell.map.props.length, bell.garden.retiring.length, bell.past.length]),
+      [1, 0, 0]
+    )
+    await blankScene({
+      paths: [
+        {
+          id: 55,
+          w: 1.08,
+          pts: [
+            { x: -6, z: 0 },
+            { x: 6, z: 0 },
+          ],
+        },
+      ],
+    })
+    await press('x')
+    await set('radius', 1.13)
+    const centre = await at(0, 0)
+    assert.deepEqual(await hoverAt(centre, 'path'), [55, '小路 · 局部擦除'])
+    await touch(centre)
+    const clipped = await page.evaluate(() => bell.map.paths)
+    assert.ok(
+      clipped.length === 2 &&
+        clipped.every((p) => p.cut && p.w === 1.08) &&
+        clipped[0].pts.at(-1).x < -0.95 &&
+        clipped[1].pts[0].x > 0.95,
+      JSON.stringify(clipped.map((p) => [p.id, p.pts[0], p.pts.at(-1)]))
+    )
+    await press('Control+z')
+    assert.equal(await page.evaluate(() => bell.map.paths.length), 1)
+    await press('Control+y')
+    assert.deepEqual(await page.evaluate(() => bell.map.paths), clipped)
+    await blankScene({ buildings: block })
+    await press('3')
+    await mode('adjust')
+    for (const key of ['Delete', 'Backspace', 'button']) {
+      await page.mouse.move(leftHouse.x, leftHouse.y)
+      await page.waitForFunction(() =>
+        bell.ui.handles.grips.some((g) => g.kind === 'remove' && g.id === 11)
+      )
+      if (key === 'button')
+        await touch(await page.evaluate(() => bell.ui.handles.grips.find((g) => g.kind === 'remove')))
+      else await press(key)
+      assert.deepEqual(await page.evaluate(() => bell.map.buildings.map((o) => o.id)), [12])
+      await press('Control+z')
+    }
+    assert.equal((await stats()).gl, 0)
+    console.log(
+      'v2 · pixel picking, click protection, stroke undo, local cuts, keyboard and button demolition',
+      retired
+    )
     assert.equal(problems.length, 0, problems.slice(0, 3).join('\n'))
     console.log('PASS · offline, mouse, brushes, animation, village life, save/load, 4K, WebGL')
   } finally {

@@ -27,6 +27,7 @@ import { cascades } from './garden'
 import { furnish } from './furniture'
 import { Air } from './air'
 import { Music } from './sound'
+import { Eraser } from './eraser'
 import { snapAnchor } from './walls'
 import { fittingNames, hitFitting, nextFitting } from './joinery'
 export const modes = {
@@ -186,6 +187,7 @@ export class Editor {
     this.canvas = canvas
     this.garden = new World(art, startupMap())
     this.life = this.garden.life
+    this.eraser = new Eraser(this)
     this.air = new Air(this.garden)
     this.audio = new Music(loadSetting('sound', true))
     this.garden.onArch = (p) => {
@@ -194,7 +196,7 @@ export class Editor {
     }
     this.tool = ''
     this.modes = Object.fromEntries(Object.entries(modes).map(([k, m]) => [k, m[0]]))
-    this.sizes = { land: 1.88, forest: 1.14, road: 1.04 }
+    this.sizes = { land: 1.88, forest: 1.14, road: 1.04, erase: 0.824 }
     this.roof = 0
     this.dye = null
     this.rotation = 0
@@ -340,6 +342,7 @@ export class Editor {
   use(tool = '', mode = null) {
     if (this.gesture) this.cancel()
     this.ui?.handles.reset()
+    this.eraser.clear()
     this.tool = tool
     if (mode) this.modes[tool] = mode
     this.dye = null
@@ -373,6 +376,7 @@ export class Editor {
     const target = JSON.parse(a.pop())
     this.auto = false
     this.ui?.handles.reset()
+    this.eraser.clear()
     this.garden.rebuild(target, true)
     this.audio.ping('erase')
     this.ui?.history()
@@ -596,6 +600,15 @@ export class Editor {
     if (e.repeat) return
     if (k.startsWith('Digit') && Number(e.key) >= 1 && Number(e.key) <= 5)
       this.use(tools[Number(e.key) - 1])
+    if ((k === 'Delete' || k === 'Backspace') && this.mode === 'adjust') {
+      e.preventDefault()
+      const handles = this.ui.handles
+      const p = this.pointer
+      const id =
+        handles.pinned || (p.in && (handles.hit(p.x, p.y)?.id || this.pick(p.x, p.y, ['buildings'])?.o.id))
+      if (id && handles.target?.id === id && handles.grips.length) this.eraser.removeBuilding(id)
+      return
+    }
     if (k === 'KeyX') this.use('erase')
     if (k === 'KeyR' && this.tool === 'build') {
       this.rotation += PI * 0.125
@@ -640,10 +653,15 @@ export class Editor {
     }
     const grip =
       g.mode === 'adjust' && !e.altKey && !e.shiftKey && !e.ctrlKey ? this.ui?.handles.hit(x, y) : null
+    if (grip?.kind === 'remove') {
+      this.gesture = null
+      this.eraser.removeBuilding(grip.id)
+      return
+    }
     const selected = grip && this.garden.items.get(grip.id)
     const hit =
       this.ground(x, y, selected ? selected.obj.position.y : null) ||
-      (selected ? selected.obj.position.clone() : null)
+      (selected ? selected.obj.position.clone() : kind === 'erase' ? v() : null)
     if (!hit) {
       this.gesture = null
       return
@@ -732,15 +750,7 @@ export class Editor {
         this.field.tex.needsUpdate = true
       }
     } else if (kind === 'erase') {
-      const b = this.pick(x, y, layers) || this.garden.nearest(hit.x, hit.z, 1.051)
-      if (b) {
-        this.map[b.layer] = this.map[b.layer].filter((o) => o.id !== b.o.id)
-        this.garden.rebuild(this.map)
-        this.record(g.before)
-        this.audio.ping('erase')
-        this.air.burst(hit, 0xffc597)
-      } else this.ui?.toast('点选房屋、树木、道路或摆件移除')
-      this.gesture = null
+      this.eraser.start(g, x, y)
       return
     }
     this.audio.ping(g.mode)
@@ -763,6 +773,7 @@ export class Editor {
       this.aim.target.z -= ratio * (-dx * sin(yaw) + (dy * cos(yaw)) / max(0.21, sin(pitch)))
     } else {
       g.dirty = true
+      if (g.kind === 'erase') this.eraser.drag(g, x, y)
       if (g.spine && g.spine.length < 4094) {
         const q = this.ground(x, y)
         if (q && dist(q, g.spine.at(-1)) > 0.398) g.spine.push(point(q.x, q.z))
@@ -982,6 +993,11 @@ export class Editor {
     if (!g || !g.start) return
     const { x, y } = this.pointer
     const p = this.ground(x, y, g.kind === 'land' ? g.start.y : (g.plane ?? null)) || g.last
+    if (g.kind === 'erase') {
+      this.eraser.consume(g)
+      g.dirty = false
+      return
+    }
     if (g.kind === 'land') {
       if (g.mode === 'cascade') {
         if (g.dirty || finish) this.waterfall(g, p)
@@ -1044,6 +1060,11 @@ export class Editor {
         Math.hypot(e.clientX - g.startX, e.clientY - g.startY) < 5.5
       )
         this.greet(e.clientX, e.clientY)
+      this.gesture = null
+      return
+    }
+    if (g.kind === 'erase') {
+      this.eraser.finish(g, e.clientX, e.clientY)
       this.gesture = null
       return
     }
@@ -1132,6 +1153,10 @@ export class Editor {
     this.gesture = null
     this.canvas.style.cursor = ''
     this.garden.previewClear()
+    if (g?.kind === 'erase') {
+      this.eraser.clear()
+      this.garden.clearRetired()
+    }
     if (g?.before) this.garden.rebuild(JSON.parse(g.before))
   }
   preview() {
@@ -1152,7 +1177,7 @@ export class Editor {
     if (this.tool === 'road') size = this.mode === 'path' ? size * 0.526 : 0.248
     if (this.tool === 'build')
       size = g?.preview || ['house', 'tower', 'adjust'].includes(this.mode) ? -0.1 : 0.48
-    if (this.tool === 'erase') size = 0.648
+    if (this.tool === 'erase') size = this.size
     brush.set(q.x, q.z, size)
     art.u.brushLife.value = 0.974 + 0.024 * sin(this.simTime * 6.54)
     art.u.brushHue.value = col(
@@ -1182,7 +1207,7 @@ export class Editor {
     }
     if (this.auto) this.setDay((this.map.hour + dt * 0.093) % 24)
     const movement = this.view(dt)
-    this.moved=movement
+    this.moved = movement
     const g = this.gesture
     if (g?.start && (g.dirty || g.kind === 'land')) {
       if (g.kind !== 'road' || this.simTime - this.lastPreview > 0.029) {
@@ -1199,6 +1224,7 @@ export class Editor {
       if (age < 0.26) this.art.dirty = true
     }
     this.preview()
+    this.eraser.update()
     this.ui?.handles.update()
     this.garden.tick(this.simTime, dt)
     this.air.tick(this.simTime, dt)

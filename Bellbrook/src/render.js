@@ -1,5 +1,6 @@
 import { T, v, sin, cos, smooth, lerp, clamp, tau, PI, col, blend, rng, max, floor } from './math'
 import common from './common.glsl'
+import { Picker } from './picker'
 import geometry from './world.vert.glsl'
 import paint from './world.frag.glsl'
 import finish from './finish.glsl'
@@ -153,9 +154,12 @@ export class Painter {
       contact: this.shade.texture,
       stepAO: new T.Vector2(),
       frame: stage.texture,
+      outline: null,
+      highlight: 0,
       depths: stage.depthTexture,
       glow: this.aura[1].texture,
     })
+    this.picker = new Picker(this)
     this.material = mat(this.u, geometry, common + paint)
     this.shadowMat = mat(this.u, geometry, shadowFS, { colorWrite: false })
     this.quad = new T.PlaneGeometry(2, 2)
@@ -345,6 +349,7 @@ export class Painter {
     this.skyView(camera)
     r.setRenderTarget(stage)
     r.render(scene, camera)
+    this.picker.highlight()
     if (!eco) {
       r.setRenderTarget(this.shade)
       r.render(this.contacts, this.screen)

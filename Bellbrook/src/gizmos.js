@@ -1,6 +1,7 @@
 import { v, at, sin, cos, tau, max, clamp } from './math'
 import { roofRise, baseHeight } from './houses'
 import { wallFrame } from './walls'
+import { labels } from './editor'
 const NS = 'http://www.w3.org/2000/svg'
 // Project the real, editable outline. Strokes stay a constant pixel width at every zoom level.
 export class Handles {
@@ -35,7 +36,7 @@ export class Handles {
       item = null
     for (const g of this.grips) {
       const d = Math.hypot(x - g.x, y - g.y)
-      if (d < best) {
+      if (g.kind === 'remove' ? Math.abs(x - g.x) < 29 && Math.abs(y - g.y) < 14 : d < best) {
         best = d
         item = g
       }
@@ -95,6 +96,10 @@ export class Handles {
     const move = ring(0)
     to('move', move, move, 0)
     to('rotate', ring(1.073), ring(1.073), 0)
+    const cap = this.grips[0]
+    const flip = cap.x > innerWidth - 132 ? -1 : 1
+    const remove = { kind: 'remove', id: o.id, x: cap.x + flip * 101, y: Math.max(88, cap.y - 36) }
+    this.grips.push(remove)
     const active = e.gesture?.grip || this.hit(p.x, p.y)
     const hovered = this.grips.find((h) => h.kind === active?.kind && Math.hypot(h.x - p.x, h.y - p.y) < 19)
     let markup =
@@ -104,6 +109,17 @@ export class Handles {
       this.arc.map((pt, i) => (i ? 'L' : 'M') + pt.x + ' ' + pt.y).join('') +
       '"/>'
     for (const h of this.grips) {
+      if (h.kind === 'remove') {
+        markup +=
+          '<g data-grip="remove" class="remove ' +
+          (active === h ? 'hot' : '') +
+          '" transform="translate(' +
+          h.x +
+          ' ' +
+          h.y +
+          ')"><rect x="-28" y="-13" width="56" height="26" rx="13"/><text y="4.3" text-anchor="middle">拆除</text></g>'
+        continue
+      }
       const hot = hovered === h || e.gesture?.grip?.kind === h.kind
       const angle = (Math.atan2(h.dy, h.dx) * 180) / Math.PI
       const glyph =
@@ -137,21 +153,70 @@ export class Handles {
     const hint = active ? directions[active.kind] : ''
     if (!e.gesture) e.canvas.style.cursor = active ? 'grab' : ''
     const text =
-      active?.kind === 'rotate'
-        ? '旋转 ' + (Math.round((o.a * 180) / Math.PI) % 360) + '°'
-        : active?.kind === 'move'
-          ? '拖动底座'
-          : active
-            ? hint +
-              '  ' +
-              (active.kind === 'height' ? o.h : active.kind === 'width' ? o.w : o.d).toFixed(2)
-            : (tower ? '径 ' : '宽 ') + o.w.toFixed(1) + '　高 ' + o.h.toFixed(1)
+      active?.kind === 'remove'
+        ? '点击拆除'
+        : active?.kind === 'rotate'
+          ? '旋转 ' + (Math.round((o.a * 180) / Math.PI) % 360) + '°'
+          : active?.kind === 'move'
+            ? '拖动底座'
+            : active
+              ? hint +
+                '  ' +
+                (active.kind === 'height' ? o.h : active.kind === 'width' ? o.w : o.d).toFixed(2)
+              : (tower ? '径 ' : '宽 ') + o.w.toFixed(1) + '　高 ' + o.h.toFixed(1)
     return { tag: this.grips[0], text }
+  }
+  previewRemoval(hit) {
+    const e = this.editor,
+      q = e.pointer
+    this.grips = []
+    this.arc = []
+    this.controls.style.display = 'none'
+    if (!hit) {
+      this.hide()
+      return
+    }
+    this.overlay.classList.add('erasing')
+    this.overlay.style.display = 'block'
+    this.tag.style.display = ''
+    this.tag.lastElementChild.textContent =
+      (labels[hit.type] || '摆件') + (hit.hard ? ' · 点拆' : hit.radius ? ' · 局部擦除' : ' · 拖擦')
+    this.tag.setAttribute(
+      'transform',
+      'translate(' +
+        clamp(q.x + 53, 61, innerWidth - 62) +
+        ' ' +
+        clamp(q.y - 36, 79, innerHeight - 176) +
+        ')'
+    )
+    this.arrows.setAttribute('d', '')
+    // The shader outlines visible pixels, even leaves in front of a house.
+    // For dirt paths the affected geometry is a patch of the terrain.
+    e.art.picker.selected = hit
+    let scope = ''
+    if (hit.radius) {
+      const p = hit.point
+      const raised = p.y - e.field.at(p.x, p.z) > 0.128
+      for (let i = 0; i < 48; i++) {
+        const a = (tau * i) / 48,
+          x = p.x + cos(a) * hit.radius,
+          z = p.z + sin(a) * hit.radius
+        const b = e.project(v(x, raised ? p.y : max(0, e.field.at(x, z)) + 0.021, z))
+        scope += (i ? 'L' : 'M') + b.x.toFixed(1) + ' ' + b.y.toFixed(1)
+      }
+      scope += 'Z'
+    }
+    this.shape.setAttribute('d', scope)
   }
   update() {
     const e = this.editor,
       g = e.gesture,
       p = e.pointer
+    if (e.mode === 'erase' && !this.ui.hidden && !e.capture) {
+      this.previewRemoval(e.eraser.hover)
+      return
+    }
+    this.overlay.classList.remove('erasing')
     if (
       e.capture ||
       this.ui.hidden ||
@@ -182,6 +247,11 @@ export class Handles {
         this.py = p.y
         const b = e.pick(p.x, p.y, ['buildings'])
         if (b) this.target = b.o
+        else if (
+          !this.grips.length ||
+          this.grips.every((h) => Math.hypot(h.x - p.x, h.y - p.y) > Math.max(112, innerHeight * 0.16))
+        )
+          this.target = null
         this.last = e.simTime
       }
       house = e.garden.items.get(this.pinned || this.target?.id)?.o

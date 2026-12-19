@@ -1,4 +1,4 @@
-import { T, v, sin, abs, exp, spring, dist, at, local, min, max, clamp, dispose } from './math'
+import { T, v, sin, abs, exp, spring, dist, at, local, min, max, clamp, dispose, smooth } from './math'
 import { Field } from './valley'
 import { construct, baseHeight, door, masonry } from './houses'
 import {
@@ -39,6 +39,7 @@ export class World {
     this.springs = []
     this.ghosts = []
     this.newArches = new Map()
+    this.retiring = []
     this.onArch = null
     art.onQuality = (detail) => this.quality(detail)
     this.rebuild(map, true)
@@ -192,6 +193,7 @@ export class World {
       oldBlank = this.map?.blank
     this.map = map
     if (reset) {
+      this.clearRetired()
       for (let id of this.items.keys()) this.drop(id)
       this.growing = []
     }
@@ -362,8 +364,66 @@ export class World {
       }
     return result
   }
+  retire(pair, p) {
+    const { layer, o, obj } = pair
+    this.items.delete(o.id)
+    this.growing = this.growing.filter((q) => q.pair !== pair)
+    const pivot = new T.Group()
+    const origin = layer === 'walls' ? v(p.x, max(0, this.field.at(p.x, p.z)), p.z) : obj.position.clone()
+    this.scene.add(pivot)
+    pivot.position.copy(origin)
+    pivot.add(obj)
+    obj.position.sub(origin)
+    const duration =
+      layer === 'buildings' ? 0.358 : layer === 'walls' ? 0.322 : layer === 'trees' ? 0.304 : 0.273
+    this.retiring.push({ pivot, age: 0, duration, layer })
+    this.art.dirty = true
+  }
+  clearRetired() {
+    for (const q of this.retiring) dispose(q.pivot)
+    this.retiring = []
+  }
+  split(path, o, parts) {
+    const i = this.map.paths.findIndex((q) => q.id === o.id)
+    if (i < 0) return
+    const pieces = parts.map((pts, j) => ({ ...o, cut: true, pts, id: j === 0 ? o.id : this.map.next++ }))
+    this.map.paths.splice(i, 1, ...pieces)
+    this.drop(o.id)
+    const lines = pieces.map((piece) => {
+      const line = trail(piece, this.field, this.map.buildings)
+      this.refreshItem(piece, 'paths', roadMesh(this.mat, line))
+      return line
+    })
+    this.paths.splice(this.paths.indexOf(path), 1, ...lines)
+  }
+  refreshCuts() {
+    for (let j = 2; j < this.field.data.length; j += 4) this.field.data[j] = 0
+    for (const path of this.paths) pathMask(path, this.field)
+    this.field.tex.needsUpdate = true
+    this.art.dirty = true
+  }
   tick(t, dt) {
     this.time = t
+    this.retiring = this.retiring.filter((q) => {
+      q.age += dt
+      const k = clamp(q.age / q.duration),
+        pivot = q.pivot
+      if (k >= 1) {
+        dispose(pivot)
+        this.art.dirty = true
+        return false
+      }
+      const bump = 0.054 * sin(k * 11.9) * exp(-k * 3.2)
+      const height = max(0.001, 1 - smooth(0.147, 1, k) + bump)
+      const width = max(0.001, 1 - smooth(0.27, 1, k) - bump * 0.817)
+      pivot.scale.set(width, height, width)
+      if (q.layer !== 'walls') {
+        pivot.rotation.z = 0.093 * sin(k * 4.4) * k
+        pivot.rotation.y = 0.175 * k * k
+      }
+      this.art.dirty = true
+      return true
+    })
     this.growing = this.growing.filter((e) => {
       const {
         pair: { obj, scale, layer, o },

@@ -900,3 +900,41 @@ input[type='range']:hover::-webkit-slider-thumb {
 .handles .knob.hot path {
   stroke: #fff;
 }
+
+.handles .remove rect {
+  fill: #a64c40;
+  stroke: #ffecd4;
+  stroke-width: 1.2;
+}
+.handles .remove.hot rect {
+  fill: #d95139;
+}
+.handles .remove text {
+  fill: #fff8e4;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 1px;
+}
+.handles.erasing path.outline {
+  fill: #ef58462e;
+  stroke: #ff7355;
+  stroke-dasharray: none;
+  opacity: 1;
+  stroke-width: 2.45;
+}
+.handles.erasing rect {
+  fill: #9c3e32;
+  stroke: #ffdac8;
+  stroke-width: 1.3;
+}
+.handles.erasing text {
+  fill: #fff8ee;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+
+.erasetext {
+  padding: 7px 3px 7px 13px;
+  font-size: 13px;
+  font-weight: 600;
+}

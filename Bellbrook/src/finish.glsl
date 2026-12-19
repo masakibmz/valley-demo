@@ -3,6 +3,8 @@ uniform sampler2D frame;
 uniform sampler2D depths;
 uniform sampler2D glow;
 uniform sampler2D contact;
+uniform sampler2D outline;
+uniform float highlight;
 uniform vec2 stepAO;
 uniform vec2 pixel;
 uniform float focus;
@@ -70,5 +72,16 @@ void main(){
  vec2 q=uv*2.-1.;
  color*=1.-dot(q,q)*.053;
  color+=(grain-.5)*.016;
+ if(highlight>.5){
+  float centerMask=texture2D(outline,uv).r,hi=centerMask,lo=centerMask;
+  vec2 dir=vec2(1.,0.);
+  for(int i=0;i<8;i++){
+   float q=texture2D(outline,uv+dir*pixel*2.17).r;
+   hi=max(hi,q);lo=min(lo,q);
+   dir=mat2(.7071,.7071,-.7071,.7071)*dir;
+  }
+  color=mix(color,vec3(1.,.34,.22),centerMask*.188);
+  color=mix(color,mix(vec3(1.,.285,.186),vec3(1.,.79,.57),centerMask*.67),(hi-lo)*.94);
+ }
  gl_FragColor=vec4(color,1.);
 }

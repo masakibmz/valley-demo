@@ -31,6 +31,10 @@ void main(){
   amount=1.-smoothstep(.44,.996,abs(q.x)+abs(q.y)*1.42);
  }else if(kind<5.5){
   amount=1.-smoothstep(.58,.83,length(vec2((abs(q.x)-.466)*1.93,q.y))+.42*q.y);
+ }else if(kind>6.5){
+  vec2 s=vec2(.842*q.x-.539*q.y,.539*q.x+.842*q.y);
+  float d=max(abs(s.x),abs(s.y)*(kind>7.5?3.3:1.48));
+  amount=1.-smoothstep(.66,.932,d);
  }else{
   q.y+=.78*sqrt(abs(q.x))-.261;
   amount=1.-smoothstep(.494,.602,dot(q,q));
@@ -123,6 +127,38 @@ export class Air {
         age: 0,
         max: r(0.416, 0.88),
         liquid,
+      })
+    }
+  }
+  debris(p, material, size, house = false) {
+    const r = this.r,
+      leaf = material === 'leaf',
+      wood = material === 'wood'
+    const count = house ? 39 : leaf ? 22 : 16
+    const radius = Math.min(1.81, size * 0.53)
+    const palette = leaf
+      ? [0xffb7b3, 0x92be52, 0xe0e988, 0xffe1c5]
+      : wood
+        ? [0xd39b64, 0x934f2b, 0xf7d79b]
+        : [0xddad79, 0xb67948, 0xf5d8ad, 0xd6754f]
+    for (let i = 0; i < count; i++) {
+      const a = r(0, tau),
+        dx = sin(a),
+        dz = cos(a),
+        d = r(0.081, radius),
+        dust = i % 4 === 0
+      this.bursts.push({
+        x: p.x + dx * d,
+        z: p.z + dz * d,
+        y: p.y + r(0.07, house ? 1.69 : leaf ? 0.964 : 0.354),
+        vy: r(0.96, 2.831),
+        vx: dx * r(0.348, 1.92),
+        vz: dz * r(0.36, 1.881),
+        age: 0,
+        max: r(0.317, dust || leaf ? 0.816 : 0.619),
+        color: dust ? 0xf6e1c3 : r.pick(palette),
+        size: dust ? r(0.277, 0.52) : r(0.064, 0.142),
+        kind: dust ? 0 : leaf ? 1 : wood ? 8 : 7,
       })
     }
   }
@@ -257,8 +293,16 @@ export class Air {
       p.z += p.vz * dt
       p.y += dt * p.vy
       let k = 1 - p.age / p.max
-      fx.push(p.x, p.y, p.z, p.size * (0.7 + k), p.color, 0.976 * k, p.kind ?? (p.liquid ? 0 : 4))
-      if (!p.kind) shine.push(p.x, p.y, p.z, p.size * 1.784, p.color, k * 0.832, 3)
+      fx.push(
+        p.x,
+        p.y,
+        p.z,
+        p.size * (p.kind === 0 ? 2 - k : 0.7 + k),
+        p.color,
+        (p.kind === 0 ? 0.38 : 0.976) * k,
+        p.kind ?? (p.liquid ? 0 : 4)
+      )
+      if (p.kind === undefined) shine.push(p.x, p.y, p.z, p.size * 1.784, p.color, k * 0.832, 3)
       return true
     })
     fx.upload()
