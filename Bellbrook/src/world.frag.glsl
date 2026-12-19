@@ -312,13 +312,16 @@ void main(){
  if(k==18){
   float a=extra.z>.0001?extra.y:pos.x*.8;
   float b=extra.z>.0001?extra.z*5.2:-pos.y;
+  a+=.013*sin(8.3*b-clock*6.48+2.2*a)+.016*sin(3.2*b-clock*2.93-a*10.);
   float t=noise(vec2(a*13.+.136*sin(clock*1.442+b),b*1.241-clock*4.6));
   float f=noise(vec2(a*34.,b*1.938-clock*9.31));
   float bubbles=noise(vec2(a*6.,b*4.9-clock*8.73));
   float foam=smoothstep(.599,.87,t*.61+f*.24+bubbles*.15)+.385*smoothstep(.714,.914,extra.z);
   if(extra.z>0.)foam+=.29*(1.-smoothstep(.0,.119,extra.z))+.31*smoothstep(.79,.987,abs(extra.y));
   float veil=smoothstep(.39,.777,noise(vec2(a*6.+b*.217,b*1.7-clock*2.7))*.46+f*.54);
-  color=mix(vec3(.24,.663,.668),vec3(.914,.997,1.),clamp(.134+foam*.78+t*.25+veil*.212,0.,1.))*(fill+sunshine*(.273+.26*direct));
+  float curl=sin(a*48.+.64*sin(b*1.73-clock*3.163)+1.469*sin(5.*a+clock*1.51+b*.717));
+  foam+=.114*smoothstep(.27,.994,curl)*smoothstep(.13,.51,f)+.12*smoothstep(.634,.89,bubbles);
+  color=mix(vec3(.163,.552,.598),vec3(.904,.997,1.),clamp(.081+foam*.757+t*.309+veil*.237,0.,1.))*(fill+sunshine*(.273+.24*direct));
  }
  if(k==19)color=base*1.38;
  if(lit>.01&&k!=6&&k!=11&&k!=15){

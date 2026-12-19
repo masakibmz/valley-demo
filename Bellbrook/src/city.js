@@ -541,7 +541,10 @@ export function cityBuilding(b, t, g, r, o, plan, group, kit) {
   if (flat) roofDeck(t, r, o, C, plan)
   else gable(t, r, o, C)
   if (type === 'station' && !plan.sides[0].blocked(0, h - 0.161, 2.15, 0.566)) station(t, w, d, h)
-  group.userData.perch = flat ? [w * 0.204, h + 0.307, d * 0.5] : [w * 0.231, h + roofHeight(o) + 0.145, 0]
+  const rail = flat && type !== 'store' && !plan.sides[0].blocked(0, h + 0.281, w, 0.208)
+  group.userData.perch = flat
+    ? [w * 0.204, h + (rail ? 0.729 : 0.299), d * 0.5 - (rail ? 0.084 : 0)]
+    : [w * 0.231, h + roofHeight(o) + 0.145, 0]
   group.userData.floors = floors
   group.userData.city = true
   if (!plan.sides[0].blocked(w * 0.348, 0.361, 0.621, 0.74) && !store)

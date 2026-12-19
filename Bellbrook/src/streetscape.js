@@ -1,5 +1,6 @@
 import { abs, min, max, round, PI, sin, cos, atan2, dist, lerp, tint, rng, v, clamp } from './math'
 import { K, Batch } from './mesh'
+import { divisions, ledge } from './treads'
 
 const cream = 0xf7efe0,
   paint = 0x377d80,
@@ -122,11 +123,11 @@ function treads(b, p) {
     const a = nodes[i - 1],
       q = nodes[i]
     if ((a.deck && q.deck) || abs(a.y - q.y) <= 0.071) continue
-    const n = max(1, Math.ceil(abs(q.y - a.y) / 0.159))
+    const n = divisions(a, q, true)
     const ang = -atan2(q.z - a.z, q.x - a.x)
     for (let j = 0; j < n; j++) {
       const f = (j + 0.5) / n,
-        y = lerp(a.y, q.y, (a.y < q.y ? j + 1 : j) / n) + 0.034
+        y = ledge(a, q, j, n, true)
       const step = dist(a, q) / n
       b.local(lerp(a.x, q.x, f), y, lerp(a.z, q.z, f), ang, () => {
         b.box(0, -0.117, 0, step + 0.022, 0.254, p.w + 0.059, slab, K.stone, 0.008)
@@ -198,12 +199,17 @@ export function cityRoad(mat, p, field) {
         manholes++
       }
     }
+    // A doorway and a canal towpath often meet the same short shopfront.
+    // Keep one crossing in that gap, including when the approaches curve.
+    const markings = []
     for (const c of p.crossings || []) {
       if (!c.paint) continue
       for (const s of [-1, 1]) {
         const i = c.index + s * round((c.width * 0.5 + 0.467) / 0.187)
         if (i <= 1 || i >= nodes.length - 2 || nodes[i].deck || nodes[i].stair || nodes[i + s]?.deck)
           continue
+        if (markings.some((q) => dist(q, nodes[i]) < 1.1)) continue
+        markings.push(nodes[i])
         const n = max(4, round(p.w / 0.194))
         for (let j = 0; j < n; j++) {
           const z = (j / n - 0.5) * p.w * 0.84

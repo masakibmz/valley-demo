@@ -16,9 +16,13 @@ uniform float touchTime;
 uniform float reach;
 vec4 plot(vec2 p) {return texture2D(field,(p/60.+.5)*(384./385.)+.5/385.);}
 float packedH(ivec2 p){return dot(texelFetch(field,clamp(p,ivec2(0),ivec2(384)),0).rg,vec2(65280.,255.))/3200.-4.;}
-float land(vec2 p){
+float land(vec2 p, out float gradient){
  vec2 q=(p+30.)*6.4;ivec2 g=ivec2(floor(q));vec2 f=fract(q);
- return mix(mix(packedH(g),packedH(g+ivec2(1,0)),f.x),mix(packedH(g+ivec2(0,1)),packedH(g+ivec2(1,1)),f.x),f.y);
+ // Reuse the four bilinear taps. Blades on near-vertical faces would stick out sideways.
+ float a=packedH(g), b=packedH(g+ivec2(1,0));
+ float c=packedH(g+ivec2(0,1)), d=packedH(g+ivec2(1,1));
+ gradient=6.4*length(vec2(mix(b-a,d-c,f.y),mix(c-a,d-b,f.x)));
+ return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
 }
 void main(){
  vec3 p=position, n=normal;
@@ -61,14 +65,21 @@ void main(){
  if(k==5||k==20){
   vec2 anchor=info.yz;
   vec4 s=plot(anchor);
-  float h=land(anchor);
-  float size=smoothstep(.055,.32,h)*(1.-smoothstep(.14,.84,s.b))*(1.-.75*s.a)*(1.-smoothstep(.971,.997,s.a));
+  float gradient;
+  float h=land(anchor,gradient);
+  float size=(1.-smoothstep(.79,1.46,gradient))*smoothstep(.055,.32,h)*(1.-smoothstep(.14,.84,s.b))*(1.-.75*s.a)*(1.-smoothstep(.971,.997,s.a));
   size*=1.-smoothstep(.17,.66,texture2D(cover,(anchor/60.+.5)*(384./385.)+.5/385.).r);
   if(size<.09){gl_Position=vec4(-5.,-5.,-5.,1.);return;}
   float sw=sin(anchor.x*1.63+anchor.y*.91+clock*1.72)+.6*sin(anchor.y*2.7+clock*2.1);
   w.x+=sw*w.y*.23;
   w.y=h+w.y*size-.013;
   pigment*=1.-s.a*.38;
+ }
+ if(k==18){
+  float f=info.z, rim=smoothstep(.42,1.,abs(info.y));
+  float wave=sin(f*18.93-clock*4.719+info.y*2.5)+.52*sin(f*41.1-clock*8.83-info.y*4.8);
+  w.y+=.009*wave;
+  w.xz+=vec2(.017,.009)*wave*rim*smoothstep(.03,.3,f);
  }
  if(k==4||k==9||k==14||k==10){
   float wind=sin(clock*1.38+w.x*.73+w.z*.75)+.27*sin(clock*3.+w.y*2.5+w.z*1.73);

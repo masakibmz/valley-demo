@@ -13,7 +13,7 @@ import {
   cascades,
   patchwork,
 } from './garden'
-import { trail, roadMesh, wallMesh, pathMask } from './roads'
+import { trail, roadMesh, wallMesh, pathMask, linkDecks } from './roads'
 import { wallFrame, wallAt, wallNear, jointsFor, courtyard } from './walls'
 import { cityline, commute } from './cityline'
 import { intersections } from './streetscape'
@@ -218,6 +218,7 @@ export class World {
     )
     this.paths = map.paths.map((p) => trail(p, field, map.buildings))
     if (map.theme === 'harukawa') intersections(this.paths)
+    else linkDecks(this.paths)
     this.stacks = this.paths.map((p) => p.nodes)
     this.sails = []
     this.smokes = []
@@ -269,7 +270,12 @@ export class World {
     if (changedGround || change?.pts || change?.p || reset) {
       for (let i = 0; i < this.paths.length; i++) {
         const p = this.paths[i]
-        if (!changedGround && change?.id !== p.id && this.items.has(p.id)) {
+        if (
+          !changedGround &&
+          !(change?.pts && p.bridges.length) &&
+          change?.id !== p.id &&
+          this.items.has(p.id)
+        ) {
           p.inlets = this.items.get(p.id).obj.userData.inlets
           continue
         }
@@ -430,9 +436,12 @@ export class World {
     this.field.tex.needsUpdate = true
     this.art.dirty = true
   }
+  placeTrain(t) {
+    if (this.town?.userData.train) commute(this.town.userData.train, t)
+  }
   tick(t, dt) {
     this.time = t
-    if (this.town?.userData.train) commute(this.town.userData.train, t)
+    this.placeTrain(t)
     for (const sail of this.sails) sail.rotation.z = 0.668 - t * 0.559 + 0.046 * sin(t * 0.598)
     this.retiring = this.retiring.filter((q) => {
       q.age += dt

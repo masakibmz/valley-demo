@@ -968,8 +968,21 @@ async function run() {
       const total = (k) => paths.reduce((n, p) => n + p[k], 0)
       const ground = e.life.network.ground
       if (g.paths.some((p) => p.nodes.some((q) => q.inside))) throw Error('Street crosses a house')
+      for (const p of g.paths)
+        for (const b of p.bridges) {
+          for (let j = b.start; j <= b.end + 1; j++) {
+            const q = p.nodes[j],
+              a = p.nodes[j - 1]
+            if (a && q && Math.abs(a.y - q.y) > 0.152) throw Error('Broken bridge approach ' + p.id)
+          }
+        }
       for (const o of [...m.props, ...m.trees]) {
         if (ground.inside(o.x, o.z, 0.065)) throw Error('Blocked street detail ' + o.id + ' ' + o.type)
+      }
+      for (const o of m.buildings) {
+        const q = e.field.facades.get(o.id)?.entrance?.point
+        if (q && Math.abs(g.sample(o) + 0.074 - e.field.at(q.x, q.z)) > 0.18)
+          throw Error('Door above pavement ' + o.id)
       }
       const train = g.town.userData.train,
         x = train.position.x
@@ -1339,6 +1352,124 @@ async function run() {
       ear,
       soundProof
     )
+    // Exercise real user-facing files through the same input as a manual import.
+    // The flower market has no tea table, the quay has crossing traffic.
+    for (const [file, theme, houses] of [
+      ['溪畔花屋', 'valley', 2],
+      ['风车花市', 'valley', 3],
+      ['溪湾小院', 'valley', 2],
+      ['晴川町', 'harukawa', 17],
+    ]) {
+      const save = path.join(project, file + '-演示存档.json')
+      const before = await page.evaluate(() => bell.past.length)
+      await page.setInputFiles('#loadfile', save)
+      await page.waitForFunction((n) => bell.past.length > n, before, { timeout: 6000 })
+      const result = await page.evaluate(() => {
+        const e = window.bell,
+          g = e.garden
+        e.capture = true
+        e.snap(0, false, true)
+        e.tick(1 / 30)
+        let near = Infinity,
+          spawns = 0,
+          posts = 0,
+          inside = 0
+        for (let step = 0; step <= 600; step++) {
+          if (step > 0) e.life.tick((e.simTime += 1 / 30), 1 / 30, 11)
+          if (step % 3) continue
+          for (const p of e.life.people) {
+            if (!p.visible) continue
+            if (e.life.network.ground.inside(p.pos.x, p.pos.z, -0.021)) inside++
+            if (e.life.blockers.some((b) => (p.pos.x - b.x) ** 2 + (p.pos.z - b.z) ** 2 < 0.245 ** 2))
+              posts++
+            for (const q of e.life.people) {
+              if (p.id <= q.id || !q.visible) continue
+              const d = p.pos.distanceTo(q.pos)
+              near = Math.min(near, d)
+              if (step === 0 && d < 0.289) spawns++
+            }
+          }
+        }
+        e.tick(1 / 30)
+        e.capture = false
+        return {
+          theme: e.map.theme,
+          houses: e.map.buildings.length,
+          gates: e.life.gates.length,
+          stairs: g.paths.flatMap((p) => p.stairs).length,
+          gl: e.art.renderer.getContext().getError(),
+          spawns,
+          posts,
+          near,
+          inside,
+        }
+      })
+      assert.equal(result.theme, theme)
+      assert.equal(result.houses, houses)
+      assert.equal(result.gl, 0)
+      assert.equal(result.spawns, 0)
+      assert.equal(result.posts, 0)
+      assert.ok(result.near > 0.205, JSON.stringify(result))
+      assert.equal(result.inside, 0)
+      if (file === '溪湾小院') assert.ok(result.gates === 1 && result.stairs > 0)
+      console.log('v2 · playable save', file, result)
+    }
+    // Sample the rendered boots themselves, not the path centre. A resident
+    // midway through a stride must have at least one foot near the ground.
+    for (const theme of ['valley', 'harukawa']) {
+      const gait = await page.evaluate((theme) => {
+        const e = window.bell
+        e.capture = true
+        e.showWorld(theme)
+        const life = e.life,
+          point = life.people[0].pos.clone(),
+          samples = [],
+          stairs = []
+        const paths = life.network.paths
+        for (let tick = 0; tick < 720; tick++) {
+          life.tick((e.simTime += 1 / 30), 1 / 30, 10.4)
+          if (tick % 4) continue
+          for (const p of life.people) {
+            if (p.mode !== 'walk' || p.visible < 0.9 || p.body.obj.scale.y < 0.8) continue
+            p.body.obj.updateMatrixWorld(true)
+            let gap = Infinity
+            for (const leg of p.body.legs) {
+              const vertices = leg.geometry.getAttribute('position')
+              let x,
+                z,
+                y = Infinity
+              for (let i = 0; i < vertices.count; i++) {
+                point.fromBufferAttribute(vertices, i).applyMatrix4(leg.matrixWorld)
+                if (point.y < y) {
+                  x = point.x
+                  y = point.y
+                  z = point.z
+                }
+              }
+              gap = Math.min(gap, Math.abs(y - life.network.treads.at(x, z)))
+            }
+            samples.push(gap)
+            if (p.route[p.segment]?.stair || p.route[p.segment - 1]?.stair) stairs.push(gap)
+          }
+        }
+        const p95 = (list) => list.sort((a, b) => a - b)[Math.floor(list.length * 0.95)]
+        e.capture = false
+        return {
+          people: life.people.length,
+          costumes: new Set(life.people.map((p) => p.body.costume)).size,
+          gap: paths.some((p) => p.nodes.some((q) => q.deck && !q.pier && q.gap)),
+          steps: stairs.length,
+          poses: samples.length,
+          floor95: p95(samples),
+          stair95: p95(stairs),
+        }
+      }, theme)
+      assert.equal(gait.people, gait.costumes)
+      if (theme === 'valley') assert.ok(gait.gap)
+      assert.ok(gait.poses > 500 && gait.steps > 15, JSON.stringify(gait))
+      assert.ok(gait.floor95 < 0.032 && gait.stair95 < 0.084, JSON.stringify(gait))
+      console.log('v2 · foot contacts and street outfits', theme, gait)
+    }
     assert.equal(problems.length, 0, problems.slice(0, 3).join('\n'))
     console.log('PASS · offline, mouse, brushes, animation, village life, save/load, 4K, WebGL')
   } finally {

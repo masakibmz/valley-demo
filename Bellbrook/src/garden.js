@@ -830,19 +830,21 @@ export function banks(mat, field, map) {
           }
         }
       }
-    const top = field.at(fx, -10.198)
-    if (top > 1.13 && field.at(fx, -7.74) < 0.068) {
+    // Launch at the real lip rather than letting the surface change tangent
+    // when it catches up to the bank part-way down the cliff.
+    const top = max(field.at(fx, -11.18), field.at(fx, -10.68), field.at(fx, -10.32))
+    if (field.at(fx, -10.198) > 1.13 && field.at(fx, -7.74) < 0.068) {
       // Weed-free spillway. The same clearance mask drives grass in all passes.
-      for (let i = 0; i <= 20; i++)
-        field.mark(fx, -10.88 + i * 0.167, 1.47, (k, l) => {
+      for (let i = 0; i <= 27; i++)
+        field.mark(fx, -12.062 + i * 0.167, 1.47, (k, l) => {
           const q = k * 4 + 3
           field.data[q] = Math.max(field.data[q], Math.floor(255 * smooth(1, 0.754, l)))
         })
       const rim = rng(412)
       for (const side of [-1, 1]) {
-        for (let n = 0; n < 5; n++) {
+        for (let n = 0; n < 7; n++) {
           const xx = fx + side * rim(1.061, 1.244),
-            zz = -10.58 + n * 0.435,
+            zz = -11.67 + n * 0.468,
             rr = rim(0.377, 0.584)
           rock(
             b,
@@ -858,35 +860,73 @@ export function banks(mat, field, map) {
           )
         }
       }
-      const rn = 30,
-        rows = 42
-      for (let i = 0; i <= rows; i++) {
-        const f = i / rows,
-          t = smooth(0, 0.33, f)
-        const z = lerp(-10.714, -7.638, 1 - (1 - f) ** 1.96)
-        const w = 0.681 + 0.036 * cos(11 * f) + 0.137 * f ** 3
+      // A shallow spring among mossy stones feeds a rounded, continuous
+      // curtain. Paired front/back ribs keep the sides full when orbiting.
+      const source = rng(4863)
+      for (let n = 0; n < 11; n++) {
+        const a = n * PI * 0.1
+        const x = fx + cos(a) * 1.02,
+          z = -11.672 - sin(a) * 1.127
+        const h = field.at(x, z)
+        const rr = source(0.33, 0.628)
+        rock(
+          b,
+          source,
+          x,
+          h - 0.041,
+          z,
+          rr * 1.27,
+          rr * 1.094,
+          rr * 1.166,
+          source.pick(stones),
+          n % 3 !== 0
+        )
+        if (n % 3 === 1)
+          crown(b, source, foliage.sage, x, h + rr * 0.907, z - 0.02, 0.46, 0.217, 0.316, 0.53, 30, true)
+      }
+      const rn = 34,
+        rows = 52,
+        pool = 10
+      for (let i = -pool; i <= rows; i++) {
+        const f = max(0, i / rows),
+          t = smooth(0, 0.486, f),
+          head = max(0, -i / pool)
+        const z = lerp(-11.46, -7.638, 1 - (1 - f) ** 1.49) - head * 1.352
+        const w = 0.699 + 0.023 * cos(11 * f) + 0.127 * f ** 3 + 0.14 * sin(head * 4.5)
         for (let j = 0; j <= rn; j++) {
-          const u = (j * 2) / rn - 1
-          const x = fx + u * w + 0.045 * sin(f * 5) + 0.026 * sin(f * 12 + u * 4) * abs(u)
-          const Z = z + 0.021 * sin(u * 32 + sin(f * 4)) + 0.044 * cos(u * 13 + 1.1)
-          const level = top + 0.161 + 0.36 * f - (top + 0.61) * f * f
-          const bed = field.at(x, Z) + 0.079
-          const jet = level - 0.157 * (1 - t) * u * u + 0.023 * cos(u * 48)
-          const y = max(bed, jet) + 0.106 * smooth(0.44, 0.0, abs(bed - jet)) ** 2
-          const p = b.vertex(
-            x,
-            y,
-            Z,
-            0.116 * sin(u * 11),
-            max(0.081, (1 - f) * 1.2),
-            max(0.01, t * 2),
-            0x81ced7,
-            K.fall,
-            u,
-            max(0.0002, f)
-          )
-          if (i * j > 0) b.connect(p - rn - 2, p - rn - 1, p, p - 1)
+          const u = (j * 2) / rn - 1,
+            depth = Math.sqrt(max(0, 1 - u * u))
+          const x = fx + u * w + 0.045 * sin(f * 5) + 0.027 * sin(f * 12 + u * 4) * abs(u)
+          const Z = z + 0.02 * sin(u * 32 + sin(f * 4)) + 0.033 * cos(u * 13 + 1.1)
+          const level = top + 0.194 + 0.157 * f - (top + 0.593) * f ** 1.94
+          const bed = field.at(x, Z) + 0.058
+          const jet = level - 0.148 * (1 - t) * u * u + 0.012 * cos(u * 48) + head * 0.045
+          const y =
+            max(bed, jet) + 0.077 * smooth(0.434, 0, abs(bed - jet)) ** 2 - 0.324 * smooth(0.629, 1, head)
+          for (const back of [0, 1]) {
+            const sign = 1 - 2 * back
+            const p = b.vertex(
+              x,
+              y - depth * (1 - t) * back * 0.346,
+              Z - depth * back * t * (0.37 + 0.073 * sin(u * 16)),
+              0.16 * sin(u * 11) + 0.731 * u ** 5,
+              max(0.067, (1 - f) * 1.21) * sign,
+              max(0.02, t * 1.974) * sign,
+              0x81ced7,
+              K.fall,
+              u,
+              0.003 + 0.989 * f + 0.001 * (1 - head)
+            )
+            if (i > -pool && j > 0) b.connect(p - 2 * rn - 4, p - 2 * rn - 2, p, p - 2)
+          }
         }
+      }
+      for (let j = 0; j < 22; j++) {
+        const u = source(-0.72, 0.74)
+        const z = source(-11.694, -11.23)
+        const size = source(0.024, 0.069)
+        const y = max(field.at(fx + u, z) + 0.051, top + 0.173 - 0.26 * u * u)
+        b.ball(fx + u, y + 0.067, z, size * 1.21, size * 0.669, size * 1.55, 0xc3e3d8, K.foam, 6, 4)
       }
       for (let j = 0; j < 79; j++) {
         const size = r(0.035, 0.171),

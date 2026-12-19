@@ -26,10 +26,12 @@ import {
   dispose,
 } from './math'
 import { Footing } from './footing'
+import { Treads } from './treads'
 import { Person, skiff } from './people'
 import { door, baseHeight } from './houses'
 import { seats } from './furniture'
 import { gates } from './walls'
+import { streets, passing, vacant } from './spacing'
 function closest(items, p, cost = dist) {
   let best = null,
     d = Infinity
@@ -56,6 +58,7 @@ class Network {
     this.nodes = []
     this.goals = []
     this.ground = new Footing(field, map, paths)
+    this.treads = new Treads(field, paths)
     const spatial = new Map()
     const key = (x, z) => x * 1024 + z
     for (const p of paths) {
@@ -63,6 +66,7 @@ class Network {
       for (const q of p.nodes) {
         q.key = this.nodes.length
         q.path = p.id
+        q.strip = p.w
         q.links = []
         q.inside = this.ground.inside(q.x, q.z, -0.013)
         const ix = round(q.x * 2),
@@ -81,8 +85,17 @@ class Network {
         this.nodes.push(q)
         prev = q
       }
-      if (p.nodes.length > 1)
-        this.goals.push(p.nodes[0], p.nodes.at(-1), p.nodes[round((p.nodes.length - 1) * 0.53)])
+      if (p.nodes.length > 1) {
+        // Turn around one stride before the edge of an open landing stage.
+        const a = p.nodes[0],
+          b = p.nodes.at(-1)
+        const dock = p.nodes.length > 3
+        this.goals.push(
+          dock && a.pier && a.ground < 0.186 ? p.nodes[1] : a,
+          dock && b.pier && b.ground < 0.186 ? p.nodes.at(-2) : b,
+          p.nodes[round((p.nodes.length - 1) * 0.53)]
+        )
+      }
     }
     let comp = 0
     for (let q of this.nodes)
@@ -102,6 +115,7 @@ class Network {
     this.homes = map.buildings.map((o) => {
       // Joined roofs can share an entrance when an inner door is enclosed.
       const plan = field.facades.get(o.id)
+      for (const opening of plan?.doors || []) this.treads.threshold(opening, baseHeight(o, field))
       let entrance = o
       if (plan && !plan.entrance) {
         const shared = closest(
@@ -292,6 +306,7 @@ export class Village {
     )
     while (this.people.length > count) this.people.pop().body.dispose()
     const goal0 = network.goals
+    this.blockers = streets(map)
     const respawn = [
       [0, 0.842],
       [1, 0.527],
@@ -331,7 +346,7 @@ export class Village {
         }
         body.bearing = p.dir
         this.people.push(p)
-        let [lane, q] = respawn[(max(i, 2) - 2) % respawn.length],
+        let [lane, q] = respawn[(i < 2 ? i + 4 : i - 2) % respawn.length],
           segment = paths[lane % max(1, paths.length)]
         if (map.theme === 'harukawa' && i >= 2 && paths.length) {
           segment =
@@ -342,6 +357,7 @@ export class Village {
           segment?.nodes[round(q * (segment.nodes.length - 1))] ||
           home?.end ||
           network.tables[i % network.tables.length]
+        if (reset && !this.night) spot = vacant(this.people.slice(0, i), network, spot, this.blockers)
         if (!reset && home) spot = home.end
         if (spot) p.pos.set(spot.x, spot.y, spot.z)
         p.wait = reset ? 0.5 * (i % 4) : 0.75
@@ -592,6 +608,7 @@ export class Village {
     }
     let remain = dt * p.speed * (this.night ? 1.66 : 1) * pace,
       loops = 0
+    p.travel = remain
     while (remain > 0 && p.segment < p.route.length && loops++ < 12) {
       let a = p.segment ? p.route[p.segment - 1] : p.start,
         b = p.route[p.segment]
@@ -603,7 +620,7 @@ export class Village {
       if (dist(a, b) > 0.014) p.dir = yaw(a, b)
       let f = smooth(0.13, 0.96, t),
         y = lerp(a.y, b.y, t)
-      if (a.stair || b.stair) y = lerp(a.y, b.y, f) + 0.054 + 0.061 * abs(sin(t * PI))
+      if (a.stair || b.stair) y = lerp(a.y, b.y, f) + 0.04
       else if (!a.deck && !b.deck && length > 0.392 && t < 0.911)
         y = this.field.at(lerp(a.x, b.x, t), lerp(a.z, b.z, t)) + 0.015
       const lane = b.path ? p.spread * (1 - space) + space * (b.stair ? 0.178 : 0.222) : 0
@@ -699,9 +716,13 @@ export class Village {
         facing,
         near * p.visible * spring(min(1, p.age / 0.836)),
         attention,
-        greeting
+        greeting,
+        p.travel || 0
       )
     }
+    passing(this.people, this.network, this.blockers, dt)
+    for (const p of this.people)
+      if (p.visible > 0.5 && p.mode !== 'rest') p.body.plant(this.network.treads, dt)
     const feet = this.art.u.feet.value
     for (let f = 0; f < feet.length; f++) {
       const p = this.people[f]

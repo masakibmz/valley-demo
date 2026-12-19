@@ -2,11 +2,12 @@
   "name": "bellbrook",
   "private": true,
   "type": "module",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "scripts": {
     "build": "node build.mjs",
     "windows": "node windows.mjs",
     "postcard": "node tools/postcard.cjs",
+    "gallery": "node tools/gallery.cjs",
     "check": "tsc --allowJs --checkJs --noEmit --noUnusedLocals --noUnusedParameters --skipLibCheck --moduleResolution bundler --module esnext --target es2023 --lib dom,es2023,dom.iterable src/main.js src/types.d.ts",
     "test": "npm run check && npm run build && node tests/valley.cjs"
   },

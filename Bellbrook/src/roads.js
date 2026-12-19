@@ -20,6 +20,7 @@ import {
   hypot,
 } from './math'
 import { K, Batch } from './mesh'
+import { divisions, ledge } from './treads'
 import { cityRoad, guardrail, citySection } from './streetscape'
 import { ivy, lantern, baseHeight, door } from './houses'
 const sand = 0xdabd91,
@@ -263,13 +264,33 @@ export function trail(path, field, buildings = []) {
       i = end
       continue
     }
+    // A single fixed water threshold can strand an abutment halfway up
+    // a high quay. Continue to the first flat shoulder on steep banks.
+    const shoulder = (index, delta) => {
+      let k = index
+      for (let n = 0; n < 8; n++) {
+        const u = nodes[k],
+          next = nodes[k + delta]
+        if (!next || next.deck || next.ground - u.ground < 0.066) break
+        if (n === 0 && field.theme !== 'harukawa' && next.ground - u.ground < 0.184) break
+        k += delta
+      }
+      return k
+    }
+    start = shoulder(start, -1)
+    end = shoulder(end, 1)
     let a = nodes[start],
       q = nodes[end],
       len = (end - start) * 0.187
     const h0 = max(a.y, 0.359),
       h1 = max(q.y, 0.359)
     let pier = !!path.boardwalk || i === 0 || (end === nodes.length - 1 && q.ground < 0.186)
-    let rise = pier ? 0.039 : clamp(0.169 * len, 0.18, 0.682)
+    const quay = field.theme === 'harukawa'
+    let rise = pier
+      ? 0.039
+      : quay && path.stone
+        ? clamp(0.057 * len, 0.153, 0.341)
+        : clamp(0.169 * len, 0.18, 0.682)
     for (let j = start; j <= end; j++) {
       let t = (j - start) / (end - start),
         p = nodes[j]
@@ -302,6 +323,61 @@ export function pathMask(path, field) {
   for (const q of path.nodes)
     field.trail(q.x, q.z, q.deck ? path.w + 0.518 : path.w, field.theme === 'harukawa' && !path.stone)
   if (field.theme === 'harukawa') field.coverTex.needsUpdate = true
+}
+// A junction between a wooden walk and a masonry bridge. Match deck
+// heights across the overlap and cut just the length of parapet it crosses.
+// The flags live on computed road samples, never on saved control points.
+export function linkDecks(paths) {
+  const piers = paths.flatMap((p) =>
+    p.bridges
+      .filter((b) => b.pier || b.end - b.start < 9)
+      .map((b) => ({ p, pts: p.nodes.slice(b.start, b.end + 1) }))
+  )
+  if (!piers.length) return
+  for (const p of paths) {
+    for (const { start, end, pier } of p.bridges) {
+      if (pier || end - start < 9) continue
+      const radius = (p.w + 0.296) * 0.5
+      for (const { p: branch, pts } of piers) {
+        if (p === branch) continue
+        if (
+          ![pts[0], pts.at(-1)].some((a) =>
+            p.nodes.some((q) => q.deck && dist(q, a) < radius + 0.387 && abs(q.y - a.y) < 0.59)
+          )
+        )
+          continue
+        // Find the nearest centre-line sample only for the first few
+        // metres of each end. A parallel pier must keep its own level.
+        const reach = Math.ceil((radius + branch.w + 1.5) / 0.18)
+        for (let i = 0; i < pts.length; i++) {
+          if (i >= reach && i < pts.length - reach) continue
+          const u = pts[i]
+          let near = radius + 0.793,
+            base = u.y
+          for (let j = start; j <= end; j++) {
+            const q = p.nodes[j],
+              d = dist(u, q)
+            if (d >= near) continue
+            near = d
+            base = q.y
+          }
+          if (abs(base - u.y) < 0.61) {
+            u.y = lerp(u.y, base - 0.01, smooth(radius + 0.793, radius, near))
+            if (near < radius * 0.91) u.gap = 3
+          }
+        }
+        for (let j = start; j <= end; j++) {
+          const u = p.nodes[j],
+            a = orientation(p.nodes[max(start, j - 1)], p.nodes[min(end, j + 1)])
+          for (const side of [-1, 1]) {
+            const edge = { x: u.x + side * radius * sin(a), z: u.z + side * radius * cos(a) }
+            if (pts.some((pt) => dist(pt, edge) < branch.w * 0.5 + 0.155 && abs(pt.y - u.y) < 0.356))
+              u.gap = (u.gap || 0) | (side < 0 ? 1 : 2)
+          }
+        }
+      }
+    }
+  }
 }
 function bridge(b, r, p, span) {
   const { nodes } = p,
@@ -350,6 +426,7 @@ function bridge(b, r, p, span) {
           if (!board) {
             b.box(0, -0.217, 0, size + 0.065, 0.221, d - 0.024, mortar, K.stone)
             for (let s of [-1, 1]) {
+              if ((q.gap | u.gap) & (s < 0 ? 1 : 2)) continue
               b.box(
                 0,
                 0.077,
@@ -391,6 +468,7 @@ function bridge(b, r, p, span) {
     if (i === start || i === end || ((i - start) % 6 === 0 && i < end - 2)) {
       for (let e of [0, 1]) {
         const a = edges[e]
+        if ((u.gap || 0) & (e ? 2 : 1)) continue
         if (board) {
           b.drum(a.x, -1.31, a.z, 0.091, 0.086, a.y + 1.52, wood, K.wood, 8)
           b.drum(a.x, a.y + 0.176, a.z, 0.099, 0.1, 0.063, 0xcc9967, K.wood, 8)
@@ -427,11 +505,11 @@ export function roadMesh(mat, p, field = null) {
   p.inlets = []
   for (const conn of p.bridges) bridge(b, r, p, conn)
   for (const { a, q } of p.stairs) {
-    const n = max(1, Math.ceil(abs(a.y - q.y) / 0.172))
+    const n = divisions(a, q, false)
     for (let j = 0; j < n; j++) {
       const left = tween(a, q, j / n),
         right = tween(a, q, (j + 1) / n)
-      const y = lerp(a.y, q.y, (a.y < q.y ? j + 1 : j) / n) + 0.039,
+      const y = ledge(a, q, j, n, false),
         at = tween(left, right, 0.5),
         w = p.w * 1.093
       b.local(at.x, y, at.z, orientation(a, q), () => {

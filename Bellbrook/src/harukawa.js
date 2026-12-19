@@ -6,11 +6,17 @@ import { dimensions } from './themes'
 export function cityGround(x, z, blank = false) {
   const n = noise(x * 0.239 + 53, z * 0.263) - 0.5,
     q = noise(x * 0.761, z * 0.72 + 17) - 0.5
-  const outskirts = smooth(14.86, 28, hypot(x, z * 0.912)) * (0.71 + noise(x * 0.213, z * 0.179) * 3.21)
+  const outskirts = smooth(19.88, 29.56, hypot(x, z * 0.912)) * (0.71 + noise(x * 0.213, z * 0.179) * 3.21)
   const base = 0.688 + n * 0.054 + q * 0.011 + outskirts
   if (blank) return base
-  const lift = smooth(-3.35, -7.243, z) * 1.825 + smooth(-11.42, -14.713, z) * 0.857
-  const level = base + lift + smooth(11.88, 17.31, x) * 0.884
+  // Keep a short landing opposite the bookshop, plus one on each quay
+  // at the end of the high footbridge.
+  const terrace = smooth(-4.136, -4.702, x) * smooth(-9.381, -7.879, x) * smooth(-6.886, -6.133, z)
+  const lift =
+    smooth(-3.179, -4.453, z) * 0.892 +
+    smooth(-4.998, -6.212, z) * 0.933 * (1 - terrace) +
+    smooth(-11.42, -14.713, z) * 0.857
+  const level = base + lift + smooth(17.478, 22.67, x) * 0.884
   const width = 2.36 + smooth(5, 12, z) * 0.722 + 0.081 * n
   const center = 3.7 * smooth(12.74, 24, z) - 8.362 * smooth(-14.38, -22.781, z)
   return lerp(-1.08 + n * 0.24, level, smooth(width - 0.443, width + 0.286, abs(x - center)))
@@ -75,7 +81,7 @@ export function district(blank = false) {
   put('machiya', -6.09, -1.244, 2, 0, 2.871, 2.66, 4.033)
   put('office', -8.967, -1.24, 1, 0, 2.475, 2.78, 6.989)
   put('store', -13.68, -1.382, 0, 0, 4.157, 2.93, 2.52)
-  put('apartment', -13.354, -4.947, 3, 0.046, 4.02, 3.14, 7.53)
+  put('apartment', -13.354, -4.917, 3, PI, 4.02, 2.844, 7.53)
   put('office', -6.18, -4.68, 4, PI / 2, 3.234, 2.804, 7.813)
   put('apartment', -6.625, -9.32, 0, PI / 2, 3.845, 3.084, 6.241)
   put('machiya', -10.38, -9.61, 1, 0, 3.31, 2.786, 3.708)
@@ -326,7 +332,7 @@ export function district(blank = false) {
   ])
     tree('avenue', x, z, 0.887)
   for (const s of [-1, 1])
-    for (const [i, z] of [-10.04, -4.05, -2.47, 2.972, 5.269, 8.852, 9.647].entries())
+    for (const [i, z] of [-10.04, -4.05, -2.47, 3.551, 5.542, 8.852, 9.647].entries())
       tree('hydrangea', s * (4.323 + i * 0.04), z, 0.75 + 0.18 * (i % 3))
   for (const x of [-7.384, 7.462]) {
     brush('plaza', [x, -2.593], [x, 5.298], 4.348)

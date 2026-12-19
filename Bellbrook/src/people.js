@@ -1,4 +1,21 @@
-import { T, v, lerp, smooth, rng, tint, blend, sin, cos, PI, max, abs, exp, turn, dispose } from './math'
+import {
+  T,
+  v,
+  lerp,
+  smooth,
+  rng,
+  tint,
+  blend,
+  sin,
+  cos,
+  PI,
+  max,
+  abs,
+  exp,
+  turn,
+  dispose,
+  clamp,
+} from './math'
 import { K, part } from './mesh'
 import { cup } from './furniture'
 import { lantern } from './houses'
@@ -110,8 +127,18 @@ export class Person {
     this.id = id
     const style = id % 8,
       r = rng(2752 * id + 19)
-    const [cloth, accent, hair, skin] = (city ? summer : outfits)[style],
-      dress = style === 0 || style === 2 || style === 4 || style === 6
+    // Vary the cut, cloth, hat and hair independently for a busy street.
+    // Keep the first eight original characters and fixed colours on reload.
+    const neighbours = Math.floor(id / 8),
+      rack = city ? summer : outfits,
+      [base, trim, natural, skin] = rack[style],
+      alt = rack[(style + 3 * neighbours) % 8],
+      cloth = blend(base, alt[0], neighbours ? 0.803 : 0),
+      accent = blend(trim, alt[1], neighbours ? 0.833 : 0),
+      hair = blend(natural, alt[2], 0.682),
+      dress = style % 2 === 0,
+      hat = [style, (style + 2) % 8, (style + 5) % 8, (style + 3) % 8][neighbours % 4]
+    this.costume = [hat, cloth, accent].join('-')
     this.scale = scale * (id % 5 === 3 ? 0.905 : 1)
     const group = (this.obj = new T.Group()),
       hips = (this.hips = new T.Group())
@@ -250,8 +277,8 @@ export class Person {
       }
       b.rod([-0.02, -0.039, 0.181], [0, -0.05, 0.181], 0.005, 0.006, 0x8c403c, K.plain, 5)
       b.rod([0.02, -0.039, 0.181], [0, -0.05, 0.181], 0.005, 0.006, 0x8c403c, K.plain, 5)
-      if (!city || style === 0 || style === 4) cap(b, style, r, hair, cloth, accent)
-      else if (id % 2) {
+      if (!city || hat === 0 || hat === 4) cap(b, hat, r, hair, cloth, accent)
+      else if (hat % 2) {
         b.ball(0, 0.164, -0.021, 0.231, 0.134, 0.221, accent, K.cloth, 14, 8)
         b.ball(0.034, 0.152, 0.188, 0.181, 0.018, 0.131, accent, K.enamel, 11, 4)
         b.ball(0, 0.294, -0.012, 0.033, 0.022, 0.031, cloth, K.cloth)
@@ -284,11 +311,13 @@ export class Person {
     this.bearing = 0
     this.yLook = 0
   }
-  pose(t, dt, kind, moving, angle, visible = 1, attention = 0, greet = false) {
+  pose(t, dt, kind, moving, angle, visible = 1, attention = 0, greet = false, travel = 0) {
     let wave = kind === 'wave',
       seat = kind === 'tea' || kind === 'sit' || kind === 'sail'
     const p = this.phase + this.id * 2.14
-    if (moving) this.phase += dt * 8.38
+    if (moving) this.phase += (travel * PI) / 0.281
+    this.swing = moving ? cos(p) : 0
+    if (seat) this.shift = 0
     let cycle = sin(p),
       step = moving ? cycle : 0.0,
       rest = sin(t * 2.41 + this.id)
@@ -297,7 +326,11 @@ export class Person {
     this.obj.scale.setScalar(max(0.0001, visible * this.scale))
     this.bearing += turn(this.bearing, angle) * (1 - exp(-dt * 10.9))
     this.obj.rotation.y = this.bearing
-    this.hips.position.y = (seat ? 0.068 : 0) + (moving ? 0.043 * abs(cos(p)) : 0.008 * rest)
+    this.hips.position.y = seat
+      ? 0.068 + 0.008 * rest
+      : moving
+        ? 0.018 * abs(this.swing) - 0.016
+        : 0.006 * rest
     this.hips.rotation.z = moving ? step * 0.043 : sin(t * 1.33 + p) * 0.027
     this.hips.rotation.x = kind === 'sail' ? sin(t * 3.1) * 0.121 : moving ? 0.042 : drink * 0.084
     this.head.rotation.x =
@@ -309,7 +342,8 @@ export class Person {
       let s = i === 0 ? -1 : 1,
         leg = this.legs[i],
         arm = this.arms[i]
-      leg.rotation.x = seat ? -1.221 + -s * 0.113 : step * s * 0.649
+      leg.position.y = 0.238
+      leg.rotation.x = seat ? -1.221 + -s * 0.113 : step * s * 0.599
       leg.rotation.z = seat ? s * 0.124 : 0
       arm.rotation.x = -0.079 - step * s * 0.663
       arm.rotation.z = s * 0.144
@@ -330,6 +364,32 @@ export class Person {
     this.cup.position.set(-0.019, -0.228, 0.031)
     this.cup.visible = kind === 'tea'
     this.cup.rotation.x = -this.arms[0].rotation.x - drink * 0.47
+  }
+  // A tiny articulated gait. The swinging boot lifts while the planted boot
+  // compensates for the hip roll and the changing height of the stone below.
+  plant(treads, dt) {
+    const scale = this.obj.scale.y
+    if (scale < 0.55) return
+    const { x, y, z } = this.obj.position
+    const c = cos(this.bearing),
+      s = sin(this.bearing)
+    let avg = 0
+    for (const leg of this.legs) {
+      const a = leg.rotation.x + this.hips.rotation.x
+      const left = leg.position.x * scale
+      const forward = (0.022 * cos(a) - 0.185 * sin(a)) * scale
+      const support = treads.at(x + c * left + s * forward, z - s * left + c * forward)
+      const ground = clamp((support - y) / scale, -0.295, 0.295)
+      avg += ground * 0.5
+      // Lowest point of the tilted ellipsoid used for the shoe.
+      const sole = Math.hypot(0.056 * cos(a), 0.094 * sin(a))
+      const lift = max(0, -Math.sign(left) * this.swing) ** 2 * 0.056
+      leg.position.y =
+        ground + lift + sole + 0.185 * cos(a) + 0.022 * sin(a) - leg.position.x * sin(this.hips.rotation.z)
+    }
+    this.shift = lerp(this.shift ?? avg, avg, 1 - exp(-dt * 21))
+    this.hips.position.y += this.shift
+    for (const leg of this.legs) leg.position.y = clamp(leg.position.y - this.hips.position.y, 0.147, 0.331)
   }
   dispose() {
     dispose(this.obj)

@@ -183,7 +183,8 @@ export function demo(blank = false) {
     )
     path(
       [
-        [7.24, -1.984],
+        [7.031, -1.432],
+        [7.666, -1.438],
         [8.59, -1.868],
         [9.78, -1.964],
         [10.63, -2.315],
@@ -207,12 +208,12 @@ export function demo(blank = false) {
     stuff('lamp', -6.34, 4.465)
     stuff('lamp', -4.44, 7.71)
     stuff('lamp', -0.311, 0.061)
-    stuff('lamp', -9.32, 2.45)
+    stuff('lamp', -9.451, 3.237)
     stuff('bench', -7.47, 6.02, PI180(202))
     stuff('bench', 10.1, 2.23, -1.59)
     for (const [kind, x, z, s] of [
-      ['cherry', -6.15, -0.15, 1.15],
-      ['cherry', -9.49, 4.48, 0.88],
+      ['cherry', -5.81, 0.023, 0.964],
+      ['cherry', -9.961, 4.571, 0.849],
       ['lime', -11.49, 1.84, 1.26],
       ['cherry', 1.18, -2.59, 0.78],
       ['lime', 1.79, -5, 0.7],

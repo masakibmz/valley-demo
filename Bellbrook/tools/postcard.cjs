@@ -1,5 +1,7 @@
 // Record real engine frames at a fixed simulation rate. The browser runs in
 // a temporary, offline context, so it cannot change the player's auto-save.
+const { soundtrack } = require('./soundtrack.cjs')
+const { tmpdir } = require('node:os')
 const { chromium } = require('playwright-core')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -10,6 +12,7 @@ const { parseArgs } = require('node:util')
 const { values } = parseArgs({
   options: {
     theme: { type: 'string' },
+    audio: { type: 'boolean', default: false },
     weather: { type: 'string' },
     scene: { type: 'string', default: '1' },
     time: { type: 'string' },
@@ -62,10 +65,14 @@ async function main() {
         ? ['--force-high-performance-gpu', '--use-angle=d3d11', '--enable-gpu']
         : [],
   })
-  let encoder
+  let encoder, cache, pcm
+  const frames = Math.round(fps * seconds)
   try {
     const page = await browser.newPage({ offline: true, viewport: { width, height } })
     const warnings = []
+    page.on('request', (r) => {
+      if (/^https?:/i.test(r.url())) warnings.push('非本地请求 ' + r.url())
+    })
     page.on('pageerror', (e) => warnings.push(e.message))
     page.on('console', (m) => {
       if (['error', 'warning'].includes(m.type())) warnings.push(m.text())
@@ -94,6 +101,12 @@ async function main() {
       },
       { width, height, scene, time, weather: values.weather }
     )
+    let audio = ['-an']
+    if (values.audio) {
+      cache = fs.mkdtempSync(path.join(tmpdir(), 'Bellbrook-'))
+      pcm = path.join(cache, 'ambience.pcm')
+      audio = await soundtrack(page, pcm, frames / fps)
+    }
     encoder = spawn(
       ff,
       [
@@ -109,7 +122,7 @@ async function main() {
         'mjpeg',
         '-i',
         'pipe:0',
-        '-an',
+        ...audio,
         '-vf',
         'scale=in_range=full:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709,format=yuv420p',
         '-colorspace',
@@ -134,7 +147,7 @@ async function main() {
     )
     const done = once(encoder, 'close')
     encoder.stdin.on('error', (error) => warnings.push(error.message))
-    for (let i = 0; i < Math.round(seconds * fps); i++) {
+    for (let i = 0; i < frames; i++) {
       if (warnings.length) throw Error(warnings[0])
       await page.evaluate((dt) => bell.tick(dt), 1 / fps)
       const image = await page.screenshot({ type: 'jpeg', quality: 97 })
@@ -147,8 +160,14 @@ async function main() {
       throw Error(warnings[0] || '录制失败')
     console.log(width + ' × ' + height + ' · ' + seconds + ' s · ' + output)
   } finally {
-    if (encoder?.exitCode === null) encoder.kill()
+    if (encoder?.exitCode === null) {
+      const done = once(encoder, 'close')
+      encoder.kill()
+      await done.catch(() => {})
+    }
     await browser.close()
+    if (pcm && fs.existsSync(pcm)) fs.unlinkSync(pcm)
+    if (cache) fs.rmdirSync(cache)
   }
 }
 main().catch((error) => {

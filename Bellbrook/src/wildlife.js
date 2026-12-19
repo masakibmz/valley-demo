@@ -138,7 +138,12 @@ export class Wildlife {
     for (const o of map.buildings) {
       const mesh = items.get(o.id)?.obj
       if (!mesh?.visible || o.type === 'tower') continue
-      const site = mesh.userData.perch || [o.w * 0.241, o.h + roofRise(o) + 0.135, 0]
+      // Stand on the curved ridge or on the finial of a four-sided pavilion.
+      const site =
+        mesh.userData.perch ||
+        (o.type === 'pavilion'
+          ? [0, o.h + roofRise(o) + 0.17, 0]
+          : [o.w * 0.241, o.h + roofRise(o) + 0.081, 0])
       const q = at(o, site[0], site[2])
       if (!mesh.userData.plan?.hidden(q, site[1], 0.19)) add('r' + o.id, q, mesh.position.y + site[1], true)
     }
