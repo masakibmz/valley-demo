@@ -1,6 +1,7 @@
 precision highp sampler2DShadow;
 uniform sampler2DShadow shadeTex;
 uniform sampler2D lakeTex;
+uniform sampler2D lettering;
 uniform sampler2D eddies;
 uniform sampler2D cover;
 uniform sampler2D leafTex;
@@ -48,6 +49,7 @@ vec3 water(vec3 p,vec3 eye,float light){
  vec2 uv2=uv.xy/uv.w*.5+.5;
  vec3 sky=texture2D(lakeTex,clamp(uv2+wav,.004,.996)).rgb;
  vec3 brook=mix(vec3(.52,.827,.745),vec3(.147,.58,.632),smoothstep(.0,1.04,dep+(l-.5)*.54));
+ if(japanese>.5)brook=mix(vec3(.469,.797,.754),vec3(.105,.513,.639),smoothstep(.01,1.669,dep+.539*l));
  brook*=fill*.88+sunshine*(.13+.71*light);
  float fres=pow(clamp(1.-abs(eye.y),0.,1.),2.4);
  vec3 pool=mix(brook,sky,clamp(.24+fres*.72+.05*light,.10,.89));
@@ -159,7 +161,16 @@ void main(){
   vec4 surface=texture2D(cover,(pos.xz/60.+.5)*(384./385.)+.5/385.);
   if(surface.g>.017)base=mix(base,mix(vec3(.416,.631,.31),vec3(.814,.815,.369),soft),surface.g*.55*(1.-path));
   if(surface.b>.017)base=mix(base,mix(vec3(.588,.509,.413),vec3(.867,.819,.689),p),surface.b*.864*(1.-path));
-  if(surface.r>.015) base=mix(base,setts(pos.xz,blade,soft)*(1.-s.a*.385),smoothstep(.05,.83,surface.r+(p-.5)*.119));
+  if(japanese>.5){
+    float paved=max(surface.r,s.b);
+    if(paved>.015){
+      vec3 stones=setts(pos.xz,blade,soft);
+      stones=mix(stones,vec3(dot(stones,vec3(.3,.5,.2))),.51)*vec3(.966,1.,1.06);
+      base=mix(base,stones*(1.-s.a*.391),smoothstep(.05,.76,paved+(p-.5)*.092));
+    }
+    vec3 asphalt=mix(vec3(.229,.261,.306),vec3(.487,.505,.526),.33*soft+.287*p+.383*blade);
+    base=mix(base,asphalt*(1.-s.a*.413),smoothstep(.115,.662,surface.a));
+  } else if(surface.r>.015) base=mix(base,setts(pos.xz,blade,soft)*(1.-s.a*.385),smoothstep(.05,.83,surface.r+(p-.5)*.119));
  }else if(k==22){
   // Broad washes, then broken dry-brush marks following the bedding plane.
   vec2 slab=vec2(pos.x*.853+pos.z*.56,pos.y+.143*pos.x-.112*pos.z);
@@ -204,6 +215,23 @@ void main(){
   }
   if(k==1||k==23)base=mix(base,base*vec3(.851,.781,.741),smoothstep(.68,.77,a*.79+b*.21)*.62);
  }
+ if(k==26||k==27){
+   float h=pos.x+pos.z;
+   vec2 st=vec2(h*5.76,pos.y*7.482);
+   float p=noise(uv*4.746)*.733+noise(uv*23.)*.267;
+   if(k==26){
+     if(pigment.r-pigment.b>.19){
+        st.x=st.x*.517+mod(floor(st.y),2.)*.5;
+     }
+     float q=max(abs(fract(st.x)-.5),abs(fract(st.y)-.5));
+     float aa=max(.023,.81*length(fwidth(st)));
+     float lines=smoothstep(.477-aa,.481+aa,q)*(1.-smoothstep(.194,.92,aa));
+     float tone=noise(floor(st)+.5);
+     base*=.851+.124*tone+.164*p-.141*lines;
+   }else base*=.926+.135*p;
+   float ground=dot(plot(pos.xz).rg,vec2(65280.,255.))/3200.-4.;
+   base*=.739+.261*smoothstep(.0,.434,pos.y-ground+(p-.5)*.214);
+ }
  bool leaf=k==4||k==14||k==5||k==9||k==20;
  float ndl=dot(n,sunDir);
  float diffuse=leaf?(.48+.52*ndl):(.12+.88*max(.0,ndl));
@@ -213,6 +241,61 @@ void main(){
  float edge=pow(1.-clamp(abs(dot(n,eye)),.0,1.),3.);
  color+=sunshine*direct*edge*(leaf?.17:.055);
  color+=vec3(.025,.027,.068)*(1.-direct)*(.4+.6*day);
+ if(k==24||k==31){
+   vec2 spins=k==31?floor(extra.yz*.5)/64.:extra.yz;
+   float wake=smoothstep(.08+.714*spins.x,.287+.706*spins.x,lit);
+   float reflection=smoothstep(.17,.79,noise(pos.xz*.17+pos.y*.127));
+   float blind=step(.89,spins.x);
+   float gleam=pow(1.-abs(dot(eye,n)),2.);
+   color=mix(color,mix(zenith,air,reflection),.232+.225*gleam);
+   color+=vec3(.049,.068,.075)*smoothstep(.45,.475,fract((pos.x+pos.z-pos.y*.47)*.896))*day;
+   vec3 lamp=mix(vec3(1.26,.817,.466),vec3(.728,1.014,1.117),smoothstep(.62,.982,spins.y));
+   color=mix(color,lamp*(.872+.051*noise(pos.xy*4.321)),wake*(1.-blind*.893));
+   if(k==31){
+     vec2 room=(fract(extra.yz)-.04)/.92;
+     vec2 drift=vec2(dot(eye,vec3(n.z,0.,-n.x)),eye.y);
+     vec2 u=room-drift*.103;
+     float soft=max(.009,max(fwidth(u.x),fwidth(u.y))*.861);
+     float edge=min(min(room.x,1.-room.x),1.-room.y);
+     float shade=1.-smoothstep(.0,.181,edge);
+     float z=fract(spins.y*6.21+spins.x*3.17);
+     color*=.939-.194*shade+.113*room.y;
+     if(z<.32){
+        float curtain=.111+.056*sin(u.y*6.+.811)+spins.x*.151;
+        float f=1.-smoothstep(curtain-soft,curtain+soft,min(room.x,1.-room.x));
+        vec3 linen=mix(vec3(.64,.774,.785),vec3(.943,.85,.679),spins.y)*(.44+.54*day+.466*wake);
+        color=mix(color,linen*(.916+.08*cos(room.x*71.)),f*.724);
+     } else if(z<.65){
+        float h=.791-spins.y*.311;
+        float slat=sin(u.y*78.)*(1.-smoothstep(.015,.067,soft));
+        color=mix(color,color*vec3(.787,.807,.85)+vec3(.071,.064,.04)+.042*slat,smoothstep(h-soft,h+soft,u.y));
+     }else {
+        float x=u.x-.261-.511*spins.y;
+        float pendant=1.-smoothstep(.046-soft,.065+soft,length(vec2(.617-u.y,.716*x)));
+        float cord=(1.-smoothstep(.0,.011+soft,abs(x)))*smoothstep(.654,.678,u.y);
+        color*=1.-.371*cord;
+        color=mix(color,vec3(1.27,1.,.633)*(.57+.547*wake),pendant*.919);
+     }
+     float jars=.136+.16*noise(vec2(floor(u.x*8.21),spins.y*13.2));
+     if(spins.x<.32||spins.y>.491)color*=1.-(.24+.104*lit)*(1.-smoothstep(jars-soft,jars+soft,u.y));
+     color+=vec3(.055,.077,.091)*smoothstep(.32,.711,room.y)*day;
+   }
+ }else if(k==30){
+   vec2 h=vec2(sin(localHour*.52359878),cos(localHour*.52359878));
+   vec2 m=vec2(sin(localHour*6.2831853),cos(localHour*6.2831853));
+   float d=length(extra.yz-h*clamp(dot(extra.yz,h),0.,.151))-.017;
+   d=min(d,length(extra.yz-m*clamp(dot(extra.yz,m),-.041,.211))-.012);
+   d=min(d,length(extra.yz)-.031);
+   float aa=max(.003,fwidth(d)*.67);
+   color=mix(vec3(.12,.17,.23),base*(.842+.471*lit+.142*day),smoothstep(-aa,aa,d));
+ }else if(k==25){
+   vec3 ink=texture2D(lettering,extra.yz).rgb;
+   color=ink*(fill*.804+sunshine*(.164+.557*direct*diffuse)+vec3(.832,.721,.555)*lit);
+ }else if(k==28){
+   color=base*(.725+.573*lit+.188*day);
+ }else if(k==29){
+   color+=vec3(.064,.078,.083)*pow(1.-abs(dot(eye,n)),2.);
+ }
  if(k==7){color+=sunshine*direct*pow(max(.0,dot(n,normalize(sunDir+eye))),16.)*.92;}
  if(k==6||k==11){
   vec3 glow=(k==11?vec3(1.53,1.06,.50):vec3(1.345,.838,.377))*(.94+.06*sin(pos.x*32.+pos.y*36.));
@@ -258,7 +341,7 @@ void main(){
   }
   color*=1.-stain*stain*vec3(.39,.381,.29);
  }
- if(k!=6&&k!=11&&k!=19){
+ if(k!=6&&k!=11&&k!=19&&k!=24&&k!=25&&k!=28&&k!=30&&k!=31){
   vec3 shoulder=max(vec3(0.),color-.795);
   color=min(color,vec3(.795))+.257*(1.-exp(-shoulder*4.16));
  }

@@ -1,3 +1,4 @@
+import { riverWalls } from './streetscape'
 import {
   T,
   v,
@@ -23,6 +24,8 @@ import {
 import { K, Batch } from './mesh'
 import { stream, CELLS, STEP, HALF } from './valley'
 export const foliage = {
+  ginkgo: [0xae7330, 0xe2aa25, 0xffd356, 0xffef8d],
+  avenue: [0x255148, 0x387359, 0x619749, 0x9ec55e],
   cherry: [0xb04864, 0xf08296, 0xffb3b5, 0xffd4c6],
   maple: [0xa84626, 0xe06934, 0xf9a448, 0xffcc65],
   lime: [0x366347, 0x72a54e, 0xa2c856, 0xc6de70],
@@ -142,7 +145,7 @@ function deciduous(b, r, type, s, lod) {
   const H = r(2.21, 2.68) * s,
     leg = wood(b, r, x, z, s, H, false)
   const high = type === 'cherry' ? 1.035 : tall ? 1.316 : 1.139
-  const crownSize = r(0.91, 1.082) * s
+  const crownSize = r(0.91, 1.082) * s * (type === 'avenue' ? 0.649 : type === 'ginkgo' ? 0.804 : 1)
   let spin = r(0, tau)
   const count = lod === 0 ? 11 : lod === 1 ? 8 : 5
   for (let j = 0; j < count; j++) {
@@ -260,7 +263,38 @@ function dhCap(i, n, h) {
 export function treeMesh(mat, o, lod = 0) {
   const b = new Batch(lod > 0 ? 1060 : 8614),
     r = rng(o.id * 641 + 35)
-  if (o.type === 'flowers' || o.type === 'bush') {
+  if (o.type === 'hydrangea') {
+    const petals = r.pick([
+      [0x565aa5, 0x7682d2, 0xa9b2ff, 0xcadfff],
+      [0x875091, 0xb773c6, 0xd69be8, 0xffddff],
+      [0x4868b1, 0x698fd9, 0x7fc9e6, 0xb9e4ec],
+    ])
+    for (let j = 0; j < 7; j++) {
+      const a = j * 2.399,
+        d = j === 0 ? 0 : r(0.171, 0.389),
+        h = r(0.396, 0.659)
+      const x = cos(a) * d,
+        z = sin(a) * d
+      crown(b, r, foliage.avenue, x, h * 0.48, z, 0.287, 0.302, 0.269, 0.539, 22)
+      crown(b, r, petals, x, h, z, 0.164, 0.143, 0.175, r(0.452, 0.779), 26, true)
+      for (let k = 0; k < 10; k++) {
+        const dx = sin(k * 2.37) * 0.128,
+          dz = cos(k * 2.37) * 0.118
+        b.ball(
+          x + dx,
+          h + 0.063 + 0.051 * sin(k * 1.146),
+          z + dz,
+          0.054,
+          0.049,
+          0.053,
+          r.pick(petals.slice(1)),
+          K.bloom,
+          5,
+          3
+        )
+      }
+    }
+  } else if (o.type === 'flowers' || o.type === 'bush') {
     for (let j = 0; j < 6; j++) {
       const x = r(-0.466, 0.46),
         z = r(-0.44, 0.459),
@@ -458,7 +492,12 @@ export function woodland(scene, mat, field, blank) {
       abs(z) > 28.6 ||
       abs(x - stream(z)) < 2.38 ||
       (rad < 12.52 && z > -9) ||
-      (blank && rad < 16)
+      (blank && rad < 16) ||
+      (field.theme === 'harukawa' &&
+        ((abs(x) < 17.36 && abs(z) < 17.79) ||
+          abs(z + 16.922) < 1.71 ||
+          (!blank &&
+            ((abs(x) > 18.36 && abs(x) < 21.27) || abs(z + 20.392) < 1.393 || abs(z - 21.573) < 1.679))))
     )
       continue
     if (!blank && z < -8 && z > -12 && x > -2 && x < 8) continue
@@ -470,7 +509,7 @@ export function woodland(scene, mat, field, blank) {
     if (z > 4 && rad < 16) s *= 0.763
     ;(buckets[key] ??= []).push({ x, z, s, type, a: r(0, tau) })
   }
-  if (!blank)
+  if (!blank && field.theme !== 'harukawa')
     for (let j = 0; j < 19; j++) {
       const x = 0.714 + sin(j * 3.454) * 1.714,
         z = 18.47 + j * 0.334
@@ -714,6 +753,7 @@ export function banks(mat, field, map) {
   const b = new Batch(16384),
     r = rng(29498),
     falls = []
+  if (map.theme === 'harukawa' && !map.blank) riverWalls(b, field)
   const fx = stream(-8.41)
   const gaps = []
   for (let i = 0; i < 16075; i++) {
@@ -722,6 +762,7 @@ export function banks(mat, field, map) {
       z = r(-17.6, 19.9),
       h = field.at(x, z),
       k = field.index(x, z) * 4
+    if (map.theme === 'harukawa' && !map.blank && abs(x) < 3.67) continue
     if (field.data[k + 2] > 15 || field.data[k + 3] > 165 || field.cover[k] > 50 || field.cover[k + 2] > 80)
       continue
     const g = hypot(field.at(x + 0.22, z) - h, field.at(x, z + 0.22) - h) / 0.22
@@ -763,7 +804,7 @@ export function banks(mat, field, map) {
       rock(b, r, x, h, z, w, w * 0.665, w * 0.74, r.pick(stones))
     }
   }
-  if (!map.blank) {
+  if (!map.blank && map.theme !== 'harukawa') {
     // Overlapping horizontal strata leave a notch for the head of the stream.
     const shelf = rng(6527)
     for (let s of [-1, 1])

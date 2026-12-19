@@ -1,7 +1,7 @@
 import { v, at, sin, cos, tau, max, clamp } from './math'
 import { roofRise, baseHeight } from './houses'
 import { wallFrame } from './walls'
-import { labels } from './editor'
+import { dimensions, isBuilding } from './themes'
 const NS = 'http://www.w3.org/2000/svg'
 // Project the real, editable outline. Strokes stay a constant pixel width at every zoom level.
 export class Handles {
@@ -180,7 +180,13 @@ export class Handles {
     this.overlay.style.display = 'block'
     this.tag.style.display = ''
     this.tag.lastElementChild.textContent =
-      (labels[hit.type] || '摆件') + (hit.hard ? ' · 点拆' : hit.radius ? ' · 局部擦除' : ' · 拖擦')
+      (e.label(
+        hit.type === 'path' && hit.pair.o.stone
+          ? 'paving'
+          : hit.type === 'fence' && hit.pair.o.bamboo
+            ? 'bamboo'
+            : hit.type
+      ) || '摆件') + (hit.hard ? ' · 点拆' : hit.radius ? ' · 局部擦除' : ' · 拖擦')
     this.tag.setAttribute(
       'transform',
       'translate(' +
@@ -228,8 +234,8 @@ export class Handles {
       return
     }
     const adjusting = e.mode === 'adjust',
-      building = e.mode === 'house' || e.mode === 'tower'
-    const iswall = e.mode === 'wall' || e.mode === 'fence'
+      building = isBuilding(e.mode)
+    const iswall = ['wall', 'fence', 'bamboo'].includes(e.mode)
     if (!building && !adjusting && !iswall) {
       this.hide()
       return
@@ -317,14 +323,12 @@ export class Handles {
           this.hide()
           return
         }
-        let tower = e.mode === 'tower'
+
         house = {
           x: pos.x,
           z: pos.z,
           a,
-          w: tower ? 2.12 : 3.33,
-          d: tower ? 2.12 : 2.44,
-          h: tower ? 3.91 : 2.348,
+          ...dimensions(e.mode),
           type: e.mode,
         }
       }

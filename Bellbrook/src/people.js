@@ -2,6 +2,16 @@ import { T, v, lerp, smooth, rng, tint, blend, sin, cos, PI, max, abs, exp, turn
 import { K, part } from './mesh'
 import { cup } from './furniture'
 import { lantern } from './houses'
+const summer = [
+  [0xf3ebd9, 0x46577a, 0x473430, 0xf0b98f],
+  [0x54828c, 0xd7ded7, 0x32282b, 0xffce9d],
+  [0x476693, 0xedb579, 0x362c2f, 0xf5ad81],
+  [0xf1c05f, 0x315268, 0x473537, 0xeeb887],
+  [0xe88272, 0xffeacc, 0x613b32, 0xffc796],
+  [0xffefdd, 0x517470, 0x342530, 0xe4a47f],
+  [0x678f84, 0xf5d077, 0x433037, 0xffbc8c],
+  [0x587592, 0xe88451, 0x382b2a, 0xedb581],
+]
 const outfits = [
   [0xe9503e, 0xffc663, 0x6c4336, 0xf4af7c],
   [0x459496, 0xffdf9a, 0x783d2d, 0xffbe89],
@@ -96,11 +106,11 @@ function cap(b, style, _r, hair, color, accent) {
   }
 }
 export class Person {
-  constructor(mat, id, scale = 1) {
+  constructor(mat, id, scale = 1, city = false) {
     this.id = id
     const style = id % 8,
       r = rng(2752 * id + 19)
-    const [cloth, accent, hair, skin] = outfits[style],
+    const [cloth, accent, hair, skin] = (city ? summer : outfits)[style],
       dress = style === 0 || style === 2 || style === 4 || style === 6
     this.scale = scale * (id % 5 === 3 ? 0.905 : 1)
     const group = (this.obj = new T.Group()),
@@ -139,7 +149,28 @@ export class Person {
           14,
           0.819
         )
-      if (style === 0 || style === 1 || style === 5) {
+      if (city) {
+        b.lathe(
+          0,
+          0,
+          0,
+          [
+            [0.201, dress ? 0.185 : 0.151],
+            [0.228, dress ? 0.189 : 0.154],
+            [0.298, 0.152],
+            [0.347, 0.141],
+          ],
+          accent,
+          K.cloth,
+          14,
+          0.923
+        )
+        b.rod([0.121, 0.468, 0.069], [-0.123, 0.322, 0.104], 0.014, 0.014, 0x303f54, K.cloth)
+        b.box(-0.14, 0.3, 0.061, 0.106, 0.125, 0.143, tint(accent, 0.71), K.cloth, 0.029)
+        if (!(id % 3))
+          for (const s of [-1, 1])
+            b.rod([0, 0.422, 0.113], [s * 0.081, 0.487, 0.096], 0.016, 0.012, 0xfffcf3, K.cloth)
+      } else if (style === 0 || style === 1 || style === 5) {
         b.face(
           [-0.084, 0.412, 0.099],
           [-0.103, 0.258, 0.137],
@@ -167,8 +198,8 @@ export class Person {
         b.box(-0.141, 0.286, 0.065, 0.116, 0.123, 0.125, 0xb96a39, K.wood, 0.021)
         b.ball(-0.146, 0.312, 0.126, 0.013, 0.018, 0.012, gold, K.metal)
       }
-      b.ball(0, 0.483, 0, 0.151, 0.054, 0.127, accent, K.plain, 12, 6, 0.19)
-      b.rod([0.066, 0.479, -0.05], [0.142, 0.353, -0.166], 0.039, 0.026, accent, K.cloth, 7)
+      if (!city) b.ball(0, 0.483, 0, 0.151, 0.054, 0.127, accent, K.plain, 12, 6, 0.19)
+      if (!city) b.rod([0.066, 0.479, -0.05], [0.142, 0.353, -0.166], 0.039, 0.026, accent, K.cloth, 7)
       for (let j = 0; j < 2; j++)
         b.ball(0, 0.395 + j * 0.041, 0.117, 0.012, 0.013, 0.014, gold, K.metal, 6, 4)
       if (style === 3 || style === 7) {
@@ -219,7 +250,12 @@ export class Person {
       }
       b.rod([-0.02, -0.039, 0.181], [0, -0.05, 0.181], 0.005, 0.006, 0x8c403c, K.plain, 5)
       b.rod([0.02, -0.039, 0.181], [0, -0.05, 0.181], 0.005, 0.006, 0x8c403c, K.plain, 5)
-      cap(b, style, r, hair, cloth, accent)
+      if (!city || style === 0 || style === 4) cap(b, style, r, hair, cloth, accent)
+      else if (id % 2) {
+        b.ball(0, 0.164, -0.021, 0.231, 0.134, 0.221, accent, K.cloth, 14, 8)
+        b.ball(0.034, 0.152, 0.188, 0.181, 0.018, 0.131, accent, K.enamel, 11, 4)
+        b.ball(0, 0.294, -0.012, 0.033, 0.022, 0.031, cloth, K.cloth)
+      } else b.ball(0.111, 0.212, -0.116, 0.113, 0.119, 0.118, hair, K.plain, 11, 7)
     })
     this.head.position.set(0, 0.676, 0.016)
     this.legs = []
@@ -299,7 +335,7 @@ export class Person {
     dispose(this.obj)
   }
 }
-export function skiff(mat) {
+export function skiff(mat, city = false) {
   const o = new T.Group(),
     r = rng(891)
   const body = part(o, mat, (b) => {
@@ -316,7 +352,7 @@ export function skiff(mat) {
             q(i + 1, j),
             q(i + 1, j + 1),
             q(i, j + 1),
-            j === 1 ? 0x4a827e : j === 2 ? 0xbf734b : 0x734037,
+            city ? [0x22415d, 0x478d9e, 0xf4e3be][j] : j === 1 ? 0x4a827e : j === 2 ? 0xbf734b : 0x734037,
             K.wood,
             v(s, 0.04, 0)
           )
@@ -334,7 +370,25 @@ export function skiff(mat) {
       )
     }
     for (let i of [4, 8]) b.box(0, 0.225, z(i), 0.723, 0.066, 0.213, 0xcf8952, K.wood)
-    lantern(b, 0, 0.499, 0.81, 0.849)
+    if (city) {
+      for (const s of [-1, 1])
+        for (const q of [-1, 1])
+          b.rod(
+            [s * 0.308, 0.239, q * 0.491 - 0.108],
+            [s * 0.308, 1.224, q * 0.491 - 0.108],
+            0.019,
+            0.018,
+            0x5f5247,
+            K.wood
+          )
+      for (let j = 0; j < 7; j++) {
+        const x = (j - 3) * 0.132,
+          c = j % 2 ? 0xf9efd5 : 0x588f95
+        b.box(x, 1.272 - 0.094 * (x / 0.5) ** 2, -0.123, 0.143, 0.046, 1.294, c, K.cloth)
+      }
+      b.box(0, 1.148, 0.507, 0.897, 0.087, 0.052, 0x436d6f, K.enamel)
+      b.drum(0, 0.536, 0.81, 0.09, 0.077, 0.206, 0xffc260, K.beacon, 8)
+    } else lantern(b, 0, 0.499, 0.81, 0.849)
     b.box(0.031, 0.203, 0.431, 0.271, 0.243, 0.269, 0xcf8647, K.wood, 0.026)
     for (let j = 0; j < 8; j++)
       b.ball(
@@ -357,8 +411,8 @@ export function skiff(mat) {
     paddle.position.set(0.368 * s, 0.325, -0.081)
     oars.push(paddle)
   }
-  const rider = new Person(mat, 8, 0.931)
+  const rider = new Person(mat, 8, 0.931, city)
   o.add(rider.obj)
   rider.obj.position.set(0, -0.041, -0.311)
-  return { obj: o, rider, oars, body }
+  return { obj: o, rider, oars, body, city }
 }

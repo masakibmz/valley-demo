@@ -9,6 +9,7 @@ const { spawn, spawnSync } = require('node:child_process')
 const { parseArgs } = require('node:util')
 const { values } = parseArgs({
   options: {
+    theme: { type: 'string' },
     weather: { type: 'string' },
     scene: { type: 'string', default: '1' },
     time: { type: 'string' },
@@ -45,6 +46,9 @@ async function main() {
     (time !== null && !(time >= 0 && time <= 24))
   )
     throw Error('请指定镜头 1–4、1–600 秒和 0–24 的时间。')
+  if (values.theme && !['valley', 'harukawa'].includes(values.theme))
+    throw Error('主题可以选择 valley 或 harukawa。')
+  if (values.map && values.theme) throw Error('自定义存档已包含主题，请仅指定 --map。')
   if (values.weather && !['clear', 'mist', 'rain'].includes(values.weather))
     throw Error('天气可以选择 clear、mist 或 rain。')
   if (fs.existsSync(output)) throw Error('输出文件已经存在，请换一个名字。')
@@ -68,6 +72,7 @@ async function main() {
     })
     await page.goto(pathToFileURL(path.join(root, '铃溪谷.html')).href)
     await page.waitForFunction(() => window.bell)
+    if (values.theme) await page.evaluate((theme) => window.bell.showWorld(theme), values.theme)
     if (values.map) {
       await page.setInputFiles('#loadfile', path.resolve(values.map))
       await page.waitForFunction(() => window.bell.past.length > 0, null, { timeout: 12000 })

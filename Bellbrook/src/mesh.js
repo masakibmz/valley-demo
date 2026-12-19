@@ -25,6 +25,14 @@ export const K = {
   ghost: 21,
   rock: 22,
   facade: 23,
+  pane: 24,
+  letters: 25,
+  tile: 26,
+  porcelain: 27,
+  beacon: 28,
+  enamel: 29,
+  dial: 30,
+  room: 31,
 }
 const ID = new T.Matrix4()
 const vec = (p) => (Array.isArray(p) ? v(...p) : p)

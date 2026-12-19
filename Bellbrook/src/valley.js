@@ -17,6 +17,7 @@ import {
   v,
   point,
 } from './math'
+import { cityGround } from './harukawa'
 import { Batch, K } from './mesh'
 export const surfaces = ['plaza', 'meadow', 'shore']
 export const WIDTH = 60,
@@ -239,6 +240,7 @@ export function demo(blank = false) {
   }
   return {
     version: 1,
+    theme: 'valley',
     blank,
     buildings: b,
     paths: p,
@@ -331,11 +333,13 @@ export class Field {
     this.eddies.needsUpdate = true
   }
   from(map) {
-    if (this.blank !== map.blank) {
+    if (this.blank !== map.blank || this.theme !== map.theme) {
+      this.theme = map.theme
+      const base = this.theme === 'harukawa' ? cityGround : landform
       this.blank = map.blank
       for (let j = 0; j <= N; j++)
         for (let i = 0; i <= N; i++)
-          this.base[j * CELLS + i] = landform(i * STEP - HALF, j * STEP - HALF, this.blank)
+          this.base[j * CELLS + i] = base(i * STEP - HALF, j * STEP - HALF, this.blank)
     }
     this.h.set(this.base)
     this.data.fill(0)
@@ -454,10 +458,11 @@ export class Field {
       this.data[j] = max(this.data[j], floor(255 * strength * (1 - l * l) ** 2))
     })
   }
-  trail(x, z, w) {
+  trail(x, z, w, asphalt = false) {
     this.mark(x, z, w * 0.72 + 0.06, (i, l) => {
       const j = 4 * i + 2
       this.data[j] = max(this.data[j], floor(255 * smooth(1, 0.49, l)))
+      if (asphalt) this.cover[j + 1] = max(this.cover[j + 1], floor(255 * smooth(0.962, 0.604, l)))
     })
   }
   flush() {

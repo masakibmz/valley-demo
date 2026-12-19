@@ -1,5 +1,6 @@
 import { T, v, sin, cos, smooth, lerp, clamp, tau, PI, col, blend, rng, max, floor } from './math'
 import common from './common.glsl'
+import { atlas } from './lettering'
 import { showers } from './weather'
 import { Picker } from './picker'
 import geometry from './world.vert.glsl'
@@ -120,6 +121,9 @@ export class Painter {
       fill: v(),
       air: v(),
       zenith: v(),
+      japanese: 0,
+      localHour: 10,
+      lettering: null,
       day: 1,
       sunset: 0,
       lit: 0,
@@ -165,6 +169,7 @@ export class Painter {
       depths: stage.depthTexture,
       glow: this.aura[1].texture,
     })
+    this.theme = 'valley'
     this.drops = showers(this)
     this.splashIndex = 0
     this.walkBlend = 0
@@ -233,10 +238,20 @@ export class Painter {
     u.day.value = day
     u.sunset.value = glow
     u.lit.value = lit
+    u.localHour.value = hour
     u.sunshine.value = col(blend(0x2d3f68, 0x89765e, day)).lerp(col(0xf69e52), glow * 0.888)
     u.fill.value = col(blend(0x354a75, 0xacbcdc, day)).lerp(col(0x9985ba), glow * 0.682)
     u.air.value = col(blend(0x5870ac, 0xfff4d9, day)).lerp(col(0xffbe83), glow)
     u.zenith.value = col(blend(0x151e50, 0x78c7ee, day)).lerp(col(0x7e7fbd), glow)
+    const city = this.theme === 'harukawa'
+    u.japanese.value = city ? 1 : 0
+    if (city) {
+      u.lettering.value ??= atlas()
+      u.sunshine.value = col(blend(0x273855, 0x83755e, day)).lerp(col(0xf89559), glow * 0.859)
+      u.fill.value = col(blend(0x334f76, 0xabc5e4, day)).lerp(col(0x997caf), glow * 0.649)
+      u.zenith.value = col(blend(0x0e2448, 0x4faee6, day)).lerp(col(0x7762ad), glow * 0.787)
+      u.air.value = col(blend(0x38598e, 0xcdeef4, day)).lerp(col(0xff927e), glow * 0.942)
+    }
     if (u.humidity.value) {
       const wet = u.rain.value
       u.sunshine.value.multiplyScalar(wet ? 0.595 : 0.792)

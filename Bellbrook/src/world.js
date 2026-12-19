@@ -1,4 +1,5 @@
 import { T, v, sin, abs, exp, spring, dist, at, local, min, max, clamp, dispose, smooth } from './math'
+import { isBuilding, isFlower } from './themes'
 import { Field } from './valley'
 import { construct, baseHeight, door, masonry } from './houses'
 import {
@@ -14,6 +15,9 @@ import {
 } from './garden'
 import { trail, roadMesh, wallMesh, pathMask } from './roads'
 import { wallFrame, wallAt, wallNear, jointsFor, courtyard } from './walls'
+import { cityline, commute } from './cityline'
+import { intersections } from './streetscape'
+import { cables } from './street'
 import { furnish } from './furniture'
 import { facadePlan } from './joinery'
 import { Wildlife } from './wildlife'
@@ -61,7 +65,7 @@ export class World {
     }
   }
   sample(o) {
-    if (o.type === 'house' || o.type === 'tower') return baseHeight(o, this.field)
+    if (isBuilding(o.type)) return baseHeight(o, this.field)
     return this.field.at(o.x, o.z)
   }
   drop(id) {
@@ -111,6 +115,7 @@ export class World {
     if (old) dispose(old)
     const support = masonry(this.mat, o, this.field, pair.obj.position.y)
     if (support) pair.obj.add(support)
+    this.sails = this.map.buildings.map((q) => this.items.get(q.id)?.obj.userData.sail).filter(Boolean)
     this.decorate(pair, true)
     this.art.dirty = true
   }
@@ -152,7 +157,9 @@ export class World {
     const add = (p, h) => {
       if (i < lights.length) lights[i++].set(p.x, h, p.z)
     }
-    for (const o of this.map.props) if (o.type === 'lamp') add(o, this.sample(o) + 1.414)
+    for (const o of this.map.props)
+      if (['lamp', 'streetlamp', 'vending', 'stall', 'pole'].includes(o.type))
+        add(o, this.sample(o) + (o.type === 'pole' ? 2.71 : o.type === 'vending' ? 1.196 : 1.544))
     for (const o of this.map.buildings) {
       if (!this.field.facades.get(o.id)?.entrance) continue
       const p = door(o, this.field)
@@ -193,6 +200,9 @@ export class World {
   rebuild(map, reset = false, change = null, mode = 1, remodel = false) {
     const field = this.field,
       oldBlank = this.map?.blank
+    map.theme ??= 'valley'
+    if (map.theme !== this.map?.theme) reset = true
+    this.art.theme = map.theme
     this.map = map
     if (reset) {
       this.clearRetired()
@@ -207,7 +217,9 @@ export class World {
       map.buildings.map((o) => [o.id, facadePlan(o, map.buildings, map.paths, (q) => levels.get(q.id))])
     )
     this.paths = map.paths.map((p) => trail(p, field, map.buildings))
+    if (map.theme === 'harukawa') intersections(this.paths)
     this.stacks = this.paths.map((p) => p.nodes)
+    this.sails = []
     this.smokes = []
     for (const p of this.paths) pathMask(p, field)
     for (const o of map.buildings) {
@@ -222,6 +234,7 @@ export class World {
       }
       field.shadow(o.x, o.z, max(o.w, o.d) * 0.815, 0.985)
       if (!pair.obj.visible) continue
+      if (pair.obj.userData.sail) this.sails.push(pair.obj.userData.sail)
       for (const smoke of pair.obj.userData.smokes) {
         const p = at(o, smoke.x, smoke.z)
         this.smokes.push(v(p.x, smoke.y + pos.y, p.z))
@@ -229,12 +242,18 @@ export class World {
     }
     for (const o of map.trees) {
       const pair = this.refreshItem(o, 'trees', null, change?.id === o.id ? mode : 0)
-      if (pair.obj.visible) field.shadow(o.x, o.z, o.type === 'flowers' ? 0.867 : o.s * 1.787, 0.887)
+      if (pair.obj.visible) field.shadow(o.x, o.z, isFlower(o.type) ? 0.867 : o.s * 1.787, 0.887)
     }
     for (const o of map.props) {
       this.refreshItem(o, 'props', null, change?.id === o.id ? mode : 0)
       field.shadow(o.x, o.z, o.type === 'lamp' ? 0.38 : o.type === 'tea' ? 1.37 : 0.98, 0.849)
     }
+    if (this.town) dispose(this.town)
+    this.town = cityline(this.mat, map, field)
+    if (this.town) this.scene.add(this.town)
+    if (this.wires) dispose(this.wires)
+    this.wires = cables(this.mat, map, field)
+    if (this.wires) this.scene.add(this.wires)
     this.frames = map.walls.map(wallFrame)
     this.yard = courtyard(field, this.paths, this.frames)
     field.coverTex.needsUpdate = true
@@ -246,7 +265,7 @@ export class World {
       }
     }
     const changedGround =
-      !change || (change.pts && !change.w) || change.type === 'tower' || change.type === 'house'
+      !change || (change.pts && (!change.w || map.theme === 'harukawa')) || isBuilding(change.type)
     if (changedGround || change?.pts || change?.p || reset) {
       for (let i = 0; i < this.paths.length; i++) {
         const p = this.paths[i]
@@ -254,7 +273,7 @@ export class World {
           p.inlets = this.items.get(p.id).obj.userData.inlets
           continue
         }
-        this.refreshItem(map.paths[i], 'paths', roadMesh(this.mat, p))
+        this.refreshItem(map.paths[i], 'paths', roadMesh(this.mat, p, this.field))
       }
       for (const w of map.walls) {
         this.refreshItem(
@@ -338,7 +357,7 @@ export class World {
     const p = trail(desc, this.field, this.map.buildings)
     pathMask(p, this.field)
     this.field.tex.needsUpdate = true
-    this.ghost(roadMesh(this.mat, p))
+    this.ghost(roadMesh(this.mat, p, this.field))
     const paths = [...this.paths, p]
     for (const w of this.map.walls) {
       this.items.get(w.id).obj.visible = false
@@ -396,19 +415,25 @@ export class World {
     this.drop(o.id)
     const lines = pieces.map((piece) => {
       const line = trail(piece, this.field, this.map.buildings)
-      this.refreshItem(piece, 'paths', roadMesh(this.mat, line))
+      this.refreshItem(piece, 'paths', roadMesh(this.mat, line, this.field))
       return line
     })
     this.paths.splice(this.paths.indexOf(path), 1, ...lines)
   }
   refreshCuts() {
     for (let j = 2; j < this.field.data.length; j += 4) this.field.data[j] = 0
+    if (this.map.theme === 'harukawa') {
+      for (let j = 3; j < this.field.cover.length; j += 4) this.field.cover[j] = 0
+      this.field.coverTex.needsUpdate = true
+    }
     for (const path of this.paths) pathMask(path, this.field)
     this.field.tex.needsUpdate = true
     this.art.dirty = true
   }
   tick(t, dt) {
     this.time = t
+    if (this.town?.userData.train) commute(this.town.userData.train, t)
+    for (const sail of this.sails) sail.rotation.z = 0.668 - t * 0.559 + 0.046 * sin(t * 0.598)
     this.retiring = this.retiring.filter((q) => {
       q.age += dt
       const k = clamp(q.age / q.duration),

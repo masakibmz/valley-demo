@@ -19,6 +19,19 @@ import {
   tween,
   round,
 } from './math'
+import {
+  themes,
+  props,
+  trees,
+  cityLabels,
+  themeLabels,
+  dimensions,
+  isPath,
+  isBuilding,
+  isFlower,
+  modeList,
+} from './themes'
+import { district } from './harukawa'
 import { demo, surfaces } from './valley'
 import { World, layers } from './world'
 import { construct, masonry, roofRise } from './houses'
@@ -42,6 +55,7 @@ export const modes = {
 }
 export const tools = Object.keys(modes)
 export const labels = {
+  ...themeLabels,
   land: '山水',
   forest: '林木',
   build: '营造',
@@ -72,13 +86,6 @@ export const labels = {
   fence: '篱笆',
   sun: '昼夜',
 }
-/** @type {[[number,number,number], number, number, number, number][]} */
-export const presets = [
-  [[0, 4.36, 0.42], 43.77, 0.477, 0.329, 9.32],
-  [[-3.77, 1.71, 2.87], 13.27, 0.286, 0.231, 16.31],
-  [[2.72, 2.726, 2.862], 25.339, 0.369, -0.642, 18.36],
-  [[1.16, 2.66, 2.193], 30.71, 0.428, -0.607, 19.586],
-]
 const SAVE = 'bellbrook.v1.valley'
 export function loadSetting(key, fallback) {
   try {
@@ -105,6 +112,8 @@ export function validate(data) {
     typeof data.blank !== 'boolean'
   )
     throw Error('map')
+  data.theme ??= 'valley'
+  if (!Object.hasOwn(themes, data.theme)) throw Error('theme')
   if (data.weather !== undefined && !Object.hasOwn(weatherNames, data.weather)) throw Error('weather')
   const coord = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.z) && abs(p.x) < 40 && abs(p.z) < 40
   const num = (x, max = 20) => Number.isFinite(x) && x > 0 && x <= max
@@ -139,11 +148,12 @@ export function validate(data) {
         if (!coord(o)) throw Error('obj')
         if (
           l === 'buildings' &&
-          (!['house', 'tower'].includes(o.type) ||
+          (!isBuilding(o.type) ||
             !num(o.w, 12) ||
             !num(o.d, 12) ||
             !num(o.h, 14) ||
-            ![0, 1, 2, 3].includes(o.roof))
+            ![0, 1, 2, 3, 4, 5].includes(o.roof) ||
+            (o.plaster !== undefined && ![0, 1, 2, 3, 4, 5].includes(o.plaster)))
         )
           throw Error('home')
         if (l === 'buildings' && o.facade !== undefined) {
@@ -158,9 +168,8 @@ export function validate(data) {
           )
             throw Error('facade')
         }
-        if (l === 'trees' && (!modes.forest.includes(o.type) || surfaces.includes(o.type) || !num(o.s, 4)))
-          throw Error('tree')
-        if (l === 'props' && !['tea', 'bench', 'lamp'].includes(o.type)) throw Error('prop')
+        if (l === 'trees' && (!trees.includes(o.type) || !num(o.s, 4))) throw Error('tree')
+        if (l === 'props' && !props.includes(o.type)) throw Error('prop')
         if (l !== 'trees' && !Number.isFinite(o.a)) throw Error('angle')
       }
     }
@@ -201,7 +210,7 @@ export class Editor {
     this.tool = ''
     this.modes = Object.fromEntries(Object.entries(modes).map(([k, m]) => [k, m[0]]))
     this.sizes = { land: 1.88, forest: 1.14, road: 1.04, erase: 0.824 }
-    this.roof = 0
+    this.syncTheme()
     this.dye = null
     this.rotation = 0
     this.auto = false
@@ -221,6 +230,29 @@ export class Editor {
     this.aim = { target: v() }
     this.snap(0, false, true)
     this.listen()
+  }
+  get theme() {
+    return themes[this.map.theme]
+  }
+  options(k) {
+    return modeList(this.map.theme, k, modes[k])
+  }
+  label(k) {
+    return (this.map.theme === 'harukawa' && cityLabels[k]) || labels[k]
+  }
+  syncTheme() {
+    if (this.lastTheme !== this.map.theme) {
+      this.lastTheme = this.map.theme
+      for (const k of tools) this.modes[k] = this.options(k)[0]
+      this.palette = 'roof'
+      this.roof = 0
+      this.plaster = null
+      this.dye = null
+      this.ui?.syncTheme()
+    }
+  }
+  showWorld(theme, blank = false) {
+    this.replace(theme === 'harukawa' ? district(blank) : demo(blank))
   }
   get field() {
     return this.garden.field
@@ -289,7 +321,7 @@ export class Editor {
           const p = at(o, s * (o.w * 0.5 + 0.146), t * (o.d * 0.5 + 0.146))
           include(p.x, y, p.z, 0.12)
           include(p.x, y + o.h + 0.186, p.z, 0.14)
-          if (o.type === 'house') include(p.x, summit + 0.449, p.z, 0.22)
+          if (o.type !== 'tower') include(p.x, summit + 0.449, p.z, 0.22)
         }
     }
     for (const o of map.trees) {
@@ -323,7 +355,7 @@ export class Editor {
   }
   snap(index = 0, hour = true, instant = false) {
     this.walking?.close()
-    const [xyz, d, pitch, yaw, time] = presets[index]
+    const [xyz, d, pitch, yaw, time] = this.theme.views[index]
     const { aim, cur } = this
     aim.target.set(...xyz)
     aim.distance = d
@@ -393,7 +425,13 @@ export class Editor {
     this.auto = false
     this.ui?.handles.reset()
     this.eraser.clear()
+    const changed = target.theme !== this.map.theme
     this.garden.rebuild(target, true)
+    this.syncTheme()
+    if (changed) {
+      this.use('')
+      this.snap(0, false)
+    } else this.ui?.renderTools()
     this.audio.ping('erase')
     this.ui?.history()
     this.ui?.showClock()
@@ -405,6 +443,7 @@ export class Editor {
     if (this.gesture) this.cancel()
     const before = JSON.stringify(this.map)
     this.garden.rebuild(map, true)
+    this.syncTheme()
     this.auto = false
     this.use('')
     this.snap(0, false)
@@ -412,7 +451,7 @@ export class Editor {
     this.ui?.showClock()
   }
   export() {
-    saveText('铃溪谷 · 我的山谷.json', JSON.stringify(this.map, null, 1))
+    saveText(this.theme.name + ' · 我的世界.json', JSON.stringify(this.map, null, 1))
   }
   async import(file) {
     if (!file) return
@@ -420,7 +459,7 @@ export class Editor {
       if (file.size > 8000000) throw Error('size')
       const data = validate(JSON.parse(await file.text()))
       this.replace(data)
-      this.ui?.toast('已载入山谷，可以撤销')
+      this.ui?.toast('已载入' + this.theme.name + '，可以撤销')
     } catch {
       this.ui?.toast('无法读取，请选择从铃溪谷导出的 JSON 存档')
     }
@@ -585,7 +624,7 @@ export class Editor {
           this.walking.speed = clamp(this.walking.speed - d * 0.00126, 0.34, 2.48)
           return
         }
-        if (this.gesture?.kind === 'build' && ['tower', 'house'].includes(this.gesture.o.type)) {
+        if (this.gesture?.kind === 'build' && isBuilding(this.gesture.o.type)) {
           this.gesture.extra += -d * 0.00367
           this.gesture.dirty = true
           return
@@ -782,41 +821,39 @@ export class Editor {
         g.rotation = this.rotation
         g.anchor = { x: pair.o.x - hit.x, z: pair.o.z - hit.z }
         pair.obj.visible = false
-        if (!grip && this.dye !== null && !g.move && !g.deep && !g.angle) g.o.roof = this.dye
+        if (!grip && this.dye !== null && !g.move && !g.deep && !g.angle) g.o[this.palette] = this.dye
       } else {
-        const type = this.mode,
-          tower = type === 'tower'
+        const type = this.mode
         g.o = { id: this.map.next++, type, x: hit.x, z: hit.z, a: this.cur.yaw + this.rotation }
-        if (['house', 'tower'].includes(type))
-          Object.assign(g.o, {
-            w: tower ? 2.12 : 3.33,
-            d: tower ? 2.12 : 2.44,
-            h: tower ? 3.91 : 2.348,
-            roof: this.roof,
-            fancy: tower ? 1 : 2,
-          })
+        if (isBuilding(type)) {
+          Object.assign(g.o, dimensions(type), { roof: this.roof })
+          if (this.plaster !== null) g.o.plaster = this.plaster
+        }
       }
       g.extra = 0
       this.build(g, hit, x, y)
     } else if (kind === 'road') {
       this.garden.newArches.clear()
-      const anchor = this.mode === 'path' ? null : snapAnchor(this.map, hit)
+      const anchor = isPath(this.mode) ? null : snapAnchor(this.map, hit)
       const p = anchor ? point(anchor.x, anchor.z) : point(hit.x, hit.z)
       g.anchor = anchor
-      g.o =
-        this.mode === 'path'
-          ? { id: this.map.next++, pts: [p], w: this.size }
-          : {
-              id: this.map.next++,
-              p,
-              q: point(hit.x + 0.1, hit.z),
-              h: this.mode === 'wall' ? 1.809 : 0.648,
-              fence: this.mode === 'fence',
-            }
+      g.o = isPath(this.mode)
+        ? { id: this.map.next++, pts: [p], w: this.size, stone: this.mode === 'paving' }
+        : {
+            id: this.map.next++,
+            p,
+            q: point(hit.x + 0.1, hit.z),
+            h: this.mode === 'wall' ? 1.809 : 0.648,
+            fence: this.mode !== 'wall',
+            bamboo: this.mode === 'bamboo',
+          }
       g.mask = this.field.data.slice()
-      if (this.mode !== 'path') g.spine = [p]
-      if (this.mode === 'path') {
-        this.field.trail(hit.x, hit.z, g.size)
+      if (!isPath(this.mode)) g.spine = [p]
+      if (isPath(this.mode)) {
+        const urban = this.map.theme === 'harukawa' && !g.o.stone
+        if (urban) g.cover = this.field.cover.slice()
+        this.field.trail(hit.x, hit.z, g.size, urban)
+        if (urban) this.field.coverTex.needsUpdate = true
         this.field.tex.needsUpdate = true
       }
     } else if (kind === 'erase') {
@@ -946,7 +983,7 @@ export class Editor {
   }
   plant(g, p) {
     const r = this.random,
-      small = g.mode === 'flowers',
+      small = isFlower(g.mode),
       s = g.size * r(0.784, 1.108)
     const o = { id: this.map.next, type: g.mode, x: p.x, z: p.z, s }
     this.sweep(p, g.wind || g.start, g.size)
@@ -982,7 +1019,7 @@ export class Editor {
     const o = g.o,
       d = dist(g.start, p),
       drag = Math.hypot(x - g.startX, y - g.startY) > 7
-    const house = o.type === 'house',
+    const house = isBuilding(o.type) && o.type !== 'tower',
       tower = o.type === 'tower'
     const rotation = this.cur.yaw + this.rotation
     if (g.original) {
@@ -1017,16 +1054,18 @@ export class Editor {
       o.x = g.start.x
       o.z = g.start.z
       o.a = rotation
-      o.w = 3.33
-      o.h = clamp(2.359 + g.extra, 1.93, 9.467)
+      const initial = dimensions(o.type)
+      o.w = initial.w
+      o.d = initial.d
+      o.h = clamp(initial.h + g.extra, 1.93, 9.9)
       if (drag) {
         o.x = (g.start.x + p.x) * 0.5
         o.z = (g.start.z + p.z) * 0.5
         o.w = clamp(d, 2.084, 8.99)
-        o.d = clamp(o.w * 0.604 + 0.344, 1.961, 4.725)
+        o.d = clamp(initial.d + (o.w - initial.w) * (o.type === 'house' ? 0.604 : 0.297), 1.861, 4.725)
         o.a = -Math.atan2(p.z - g.start.z, p.x - g.start.x) + this.rotation
         if (cos(o.a - this.cur.yaw) < 0) o.a += PI
-        o.h = clamp(2.31 + max(0, o.w - 3.433) * 0.309 + g.extra, 1.93, 9.9)
+        o.h = clamp(initial.h + max(0, o.w - initial.w) * 0.252 + g.extra, 1.93, 9.9)
       }
     } else if (tower) {
       o.w = o.d = clamp(2.12 + (x - g.startX) * 0.0098, 1.309, 4.662)
@@ -1076,7 +1115,7 @@ export class Editor {
         if (g.dirty || finish) this.waterfall(g, p)
       } else this.dab(g, p)
     } else if (g.kind === 'forest') {
-      const gap = (g.mode === 'flowers' ? 0.636 : 1.584) * g.size
+      const gap = (isFlower(g.mode) ? 0.636 : 1.584) * g.size
       const n = Math.floor(dist(g.last, p) / gap)
       const prev = g.last.clone(),
         d = dist(prev, p)
@@ -1091,12 +1130,13 @@ export class Editor {
     } else if (g.kind === 'build') this.build(g, p, x, y)
     else if (g.kind === 'road') {
       let d = dist(p, g.last)
-      if (g.mode === 'path') {
+      if (isPath(g.mode)) {
         if (d > 0.234 || (finish && d > 0.021)) {
           g.o.pts.push(point(p.x, p.z))
           g.last.copy(p)
           if (!finish) {
             this.field.data.set(g.mask)
+            if (g.cover) this.field.cover.set(g.cover)
             this.garden.previewRoad(g.o)
           }
         }
@@ -1159,7 +1199,7 @@ export class Editor {
       return
     }
     if (g.kind === 'road') {
-      if (g.mode === 'path') {
+      if (isPath(g.mode)) {
         if (g.o.pts.length === 1) {
           const p = g.o.pts[0]
           g.o.pts.push(point(p.x + 0.16, p.z))
@@ -1194,7 +1234,7 @@ export class Editor {
           this.record(g.before)
           return
         }
-        if (same && g.original.roof === g.o.roof) {
+        if (same && g.original.roof === g.o.roof && g.original.plaster === g.o.plaster) {
           this.garden.items.get(g.o.id).obj.visible = true
           this.art.dirty = true
           return
@@ -1245,11 +1285,10 @@ export class Editor {
       return
     }
     let size = this.size
-    if (this.tool === 'forest' && !surfaces.includes(this.mode))
-      size *= this.mode === 'flowers' ? 0.665 : 0.914
-    if (this.tool === 'road') size = this.mode === 'path' ? size * 0.526 : 0.248
+    if (this.tool === 'forest' && !surfaces.includes(this.mode)) size *= isFlower(this.mode) ? 0.665 : 0.914
+    if (this.tool === 'road') size = isPath(this.mode) ? size * 0.526 : 0.248
     if (this.tool === 'build')
-      size = g?.preview || ['house', 'tower', 'adjust'].includes(this.mode) ? -0.1 : 0.48
+      size = g?.preview || isBuilding(this.mode) || this.mode === 'adjust' ? -0.1 : 0.48
     if (this.tool === 'erase') size = this.size
     brush.set(q.x, q.z, size)
     art.u.brushLife.value = 0.974 + 0.024 * sin(this.simTime * 6.54)

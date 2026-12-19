@@ -18,6 +18,9 @@ import {
   at,
 } from './math'
 import { Batch, K } from './mesh'
+import { cityBuilding } from './city'
+import { gallery, millSails } from './landmarks'
+import { walls, roofHeight, cityHouses } from './themes'
 import { facadePlan } from './joinery'
 const wood = 0x815042,
   dark = 0x593b36,
@@ -29,6 +32,8 @@ export const roofs = [
   [0x415173, 0x556580, 0x617397, 0x5d7691, 0x7489a1, 0x557485],
   [0xb97b39, 0xc98542, 0xe29c50, 0xebad5d, 0xdf9657, 0xc48139],
   [0x38787b, 0x458483, 0x4a9392, 0x659f95, 0x52948a],
+  [0x884f62, 0x9a5c71, 0xb5697a, 0xc37f89, 0x934e63, 0xab6974],
+  [0x5b743d, 0x73804e, 0x819357, 0x899d66, 0x99a975],
 ]
 const shutter = [0x538884, 0xaa4843, 0x647e91, 0x779046, 0x956c57]
 function tileHue(r, style, x, y) {
@@ -542,7 +547,7 @@ function elevation(b, r, w, h, side, frame, fancy, face, roof) {
       b.beam([s * w * 0.38, h - 0.18, 0.139], [s * w * 0.445, h - 0.776, 0.139], 0.097, 0.092, wood, K.wood)
 }
 export function roofRise(o) {
-  return o.type === 'tower' ? o.w * 1.011 + 0.26 : o.d * 0.729 + 0.086
+  return roofHeight(o)
 }
 // Fine plaster strips carry a baked contact wash under every actual sill.
 // This keeps the wash stable while zooming, including when screen AO is off.
@@ -575,7 +580,7 @@ function wash(b, height) {
 }
 function cottage(b, top, green, r, o, smokes, plan) {
   const { w, d, h, roof, fancy } = o
-  const plaster = r.pick([0xf1d8b1, 0xffe5be, 0xeed6ad, 0xffeaca]),
+  const plaster = walls[o.plaster] ?? r.pick([0xf1d8b1, 0xffe5be, 0xeed6ad, 0xffeaca]),
     frame = fancy === 1 ? 0x855343 : r.pick(shutter)
   b.box(0, h - 0.052, 0, w, 0.103, d, plaster, K.stone)
   b.box(0, -0.75, 0, w + 0.13, 1.68, d + 0.13, 0xb69c82, K.stone)
@@ -786,7 +791,7 @@ function tower(b, top, _green, r, o, plan) {
       [h, R + 0.12],
       [h, 0],
     ],
-    0xf2dcb5,
+    walls[o.plaster] ?? 0xf2dcb5,
     K.stone,
     36
   )
@@ -860,8 +865,12 @@ export function construct(mat, o, plan = facadePlan(o)) {
     top = new Batch(6300),
     vine = new Batch(),
     smokes = []
-  if (o.type === 'tower') tower(body, top, vine, r, o, plan)
+  if (cityHouses.includes(o.type)) cityBuilding(body, top, vine, r, o, plan, group, { ivy })
+  else if (o.type === 'tower') tower(body, top, vine, r, o, plan)
+  else if (o.type === 'pavilion' || o.type === 'arcade')
+    gallery(body, top, vine, r, o, plan, { ivy, roofs, roofSlope, lantern, adorn })
   else cottage(body, top, vine, r, o, smokes, plan)
+  if (o.type === 'mill') millSails(group, mat, o, plan)
   wash(body, o.h)
   for (let [idx, g] of [body, top, vine].entries())
     if (g.n) {

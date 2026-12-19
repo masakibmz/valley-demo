@@ -20,6 +20,7 @@ import {
   hypot,
 } from './math'
 import { K, Batch } from './mesh'
+import { cityRoad, guardrail, citySection } from './streetscape'
 import { ivy, lantern, baseHeight, door } from './houses'
 const sand = 0xdabd91,
   mortar = 0xae947b,
@@ -27,7 +28,15 @@ const sand = 0xdabd91,
   wood = 0x84563e
 const orientation = (a, b) => -atan2(b.z - a.z, b.x - a.x)
 import { wallFrame, wallAt, bend, gates } from './walls'
-function arch(b, r, x, y, rad, rise, top, d, birth) {
+export function arch(b, r, x, y, rad, rise, top, d, birth, city = false) {
+  const sand = city ? 0xaab5b4 : 0xdabd91,
+    plaster = city ? 0xd0d8d2 : 0xe5caa0
+  if (city) {
+    for (const s of [-1, 1]) {
+      b.box(x, top - 0.114, s * (d * 0.5 + 0.078), 0.47, 0.169, 0.109, 0x405f69, K.enamel, 0.015)
+      b.box(x, top - 0.119, s * (d * 0.5 + 0.144), 0.396, 0.103, 0.037, 0xffedbf, K.beacon, 0.008)
+    }
+  }
   // Individual voussoirs connect the two sides of the barrel vault.
   const steps = 15,
     base = top
@@ -91,6 +100,7 @@ export function wallMesh(mat, o, paths, field, animate = null, joints = []) {
     r = rng(o.id * 1693),
     f = wallFrame(o),
     holes = gates(o, paths, f),
+    city = field.theme === 'harukawa',
     D = 0.386
   const get = (x) => {
     let p = wallAt(f, x)
@@ -100,8 +110,8 @@ export function wallMesh(mat, o, paths, field, animate = null, joints = []) {
     span = W * 0.5
   const caps = []
   for (const hole of holes) {
-    const rise = clamp(hole.r * 0.861, 0.469, 0.789),
-      spring = hole.y + 0.985
+    const rise = city ? clamp(hole.r * 0.632, 0.423, 0.64) : clamp(hole.r * 0.861, 0.469, 0.789),
+      spring = hole.y + (city ? 1.14 : 0.985)
     const y = spring + rise + 0.323
     caps.push({ ...hole, top: y, rise, spring })
   }
@@ -112,10 +122,12 @@ export function wallMesh(mat, o, paths, field, animate = null, joints = []) {
   }
   const section = (x1, x2) => {
     if (o.fence) {
-      stockade(b, r, x1, x2, get, o.h)
+      if (city) guardrail(b, r, x1, x2, get, o.h, o.bamboo)
+      else stockade(b, r, x1, x2, get, o.h)
       return
     }
     if (x2 - x1 < 0.014) return
+    if (city) return citySection(b, r, x1, x2, get, top, D)
     const n = max(1, round((x2 - x1) / 0.452)),
       step = (x2 - x1) / n
     for (let i = 0; i < n; i++) {
@@ -143,7 +155,7 @@ export function wallMesh(mat, o, paths, field, animate = null, joints = []) {
   let last = -span
   for (const h of caps) {
     section(last, min(h.x - h.r, span))
-    if (!o.fence) arch(b, r, h.x, h.spring, h.r, h.rise, h.top, D, animate?.(h, f) || 0)
+    if (!o.fence) arch(b, r, h.x, h.spring, h.r, h.rise, h.top, D, animate?.(h, f) || 0, city)
     last = max(last, h.x + h.r)
   }
   section(last, span)
@@ -153,8 +165,18 @@ export function wallMesh(mat, o, paths, field, animate = null, joints = []) {
     for (let j = 0; j < n; j++) {
       const x = step * (j + 0.5) - span,
         y = top(x)
-      b.box(x, y + 0.015, 0, step + 0.014, 0.121, D + 0.091, tint(plaster, r(0.94, 1.083)), K.stone, 0.011)
-      if (j % 2 === 0)
+      b.box(
+        x,
+        y + 0.015,
+        0,
+        step + 0.014,
+        0.121,
+        D + 0.091,
+        tint(city ? 0xbfc6c4 : plaster, r(0.94, 1.083)),
+        K.stone,
+        0.011
+      )
+      if (!city && j % 2 === 0)
         b.box(x, y + 0.193, 0, 0.291, 0.279, D + 0.042, tint(plaster, r(0.946, 1.042)), K.stone, 0.017)
     }
     for (let s of [-1, 1]) {
@@ -163,6 +185,12 @@ export function wallMesh(mat, o, paths, field, animate = null, joints = []) {
       const x = s * span,
         y = top(x),
         base = get(x) - 0.433
+      if (city) {
+        b.box(x, (base + y) * 0.5, 0, 0.511, y - base + 0.14, 0.496, 0x9aa29f, K.stone, 0.018)
+        b.box(x, y + 0.129, 0, 0.562, 0.115, 0.555, 0xe4e2d7, K.stone, 0.011)
+        if (joint?.touching) b.box(x, y + 0.277, 0, 0.189, 0.211, 0.192, 0xffe3ad, K.beacon, 0.027)
+        continue
+      }
       b.box(x, (y + base) * 0.5 + 0.059, 0, 0.563, y - base + 0.14, 0.591, sand, K.stone)
       b.box(x, y + 0.138, 0, 0.63, 0.17, 0.68, plaster, K.stone, 0.024)
       b.box(x, y + 0.308, 0, 0.476, 0.229, 0.486, sand, K.stone, 0.013)
@@ -178,6 +206,10 @@ export function wallMesh(mat, o, paths, field, animate = null, joints = []) {
       if (!joints[i]?.touching || !joints[i]?.owner) continue
       const x = (i ? 1 : -1) * span,
         y = get(x)
+      if (city && !o.bamboo) {
+        b.drum(x, y - 0.124, 0, 0.084, 0.083, o.h + 0.202, 0xfff8e5, K.enamel, 8)
+        continue
+      }
       b.box(x, y + o.h * 0.49, 0, 0.169, o.h + 0.217, 0.169, wood, K.wood, 0.015)
       b.drum(x, y + o.h + 0.086, 0, 0.143, 0.019, 0.153, 0xb78150, K.wood, 6)
     }
@@ -267,7 +299,9 @@ export function trail(path, field, buildings = []) {
   return { ...path, nodes, bridges, stairs }
 }
 export function pathMask(path, field) {
-  for (const q of path.nodes) field.trail(q.x, q.z, q.deck ? path.w + 0.518 : path.w)
+  for (const q of path.nodes)
+    field.trail(q.x, q.z, q.deck ? path.w + 0.518 : path.w, field.theme === 'harukawa' && !path.stone)
+  if (field.theme === 'harukawa') field.coverTex.needsUpdate = true
 }
 function bridge(b, r, p, span) {
   const { nodes } = p,
@@ -386,7 +420,8 @@ function bridge(b, r, p, span) {
     }
   }
 }
-export function roadMesh(mat, p) {
+export function roadMesh(mat, p, field = null) {
+  if (field?.theme === 'harukawa') return cityRoad(mat, p, field)
   const b = new Batch(),
     r = rng(5363 * p.id)
   p.inlets = []

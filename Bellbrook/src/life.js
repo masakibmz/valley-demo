@@ -229,7 +229,16 @@ function sailingRoutes(field, map, paths) {
     const len = best.reduce((s, x, i) => s + (i ? dist(x, best[i - 1]) : 0), 0)
     if (len > imin) routes.push({ home, pts: best })
   }
-  if (!map.blank)
+  if (!map.blank && map.theme === 'harukawa') {
+    cut(
+      sampleLine(
+        [point(-0.91, 12.56), point(-0.831, 9.86), point(-0.213, 6.817), point(0.218, 3.81)],
+        0.128
+      ),
+      0
+    )
+    cut(sampleLine([point(0.414, -0.113), point(0.228, -2.842), point(-0.358, -5.224)], 0.126), -1)
+  } else if (!map.blank)
     cut(
       sampleLine(
         [
@@ -301,7 +310,7 @@ export class Village {
       const home = network.homes.length ? network.homes[i % network.homes.length] : null
       let p = this.people[i]
       if (!p) {
-        const body = new Person(this.art.material, i, 1)
+        const body = new Person(this.art.material, i, 1, map.theme === 'harukawa')
         this.group.add(body.obj)
         p = {
           id: i,
@@ -324,6 +333,11 @@ export class Village {
         this.people.push(p)
         let [lane, q] = respawn[(max(i, 2) - 2) % respawn.length],
           segment = paths[lane % max(1, paths.length)]
+        if (map.theme === 'harukawa' && i >= 2 && paths.length) {
+          segment =
+            paths[[1, 2, 0, 1, 2, 4, 5, 3, 1, 7, 0, 8, 2, 0, 3, 4, 1, 2, 5][(i - 2) % 19] % paths.length]
+          q = (0.171 + ((i * 0.381966) % 1)) * 0.797
+        }
         let spot =
           segment?.nodes[round(q * (segment.nodes.length - 1))] ||
           home?.end ||
@@ -414,7 +428,7 @@ export class Village {
           if (p) this.visit(p, t)
         }
       }
-      if (change.type === 'house' || change.type === 'tower') {
+      if (change.w && !change.pts) {
         const p = this.people.find((q) => q.home?.id === change.id)
         if (p && !reset) {
           const end = p.home.end
@@ -429,11 +443,14 @@ export class Village {
       }
     }
     const sail = sailingRoutes(field, map, paths)
+    const city = map.theme === 'harukawa'
+    if (this.boats.length && this.boats[0].city !== city)
+      while (this.boats.length) dispose(this.boats.pop().obj)
     while (this.boats.length > sail.length) dispose(this.boats.pop().obj)
     sail.forEach(({ home, pts }, j) => {
       let boat = this.boats[j]
       if (!boat) {
-        boat = skiff(this.art.material)
+        boat = skiff(this.art.material, city)
         this.group.add(boat.obj)
         boat.u = 0.299
         boat.sign = 1

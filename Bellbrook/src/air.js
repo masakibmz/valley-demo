@@ -269,9 +269,18 @@ export class Air {
       }
     if (dark > 0.009) {
       for (let o of g.map.props)
-        if (o.type === 'lamp') {
-          const y = g.field.at(o.x, o.z) + 1.739
-          shine.push(o.x, y, o.z, 2.04, 0xff9d32, dark * (0.473 + 0.043 * sin(t * 1.29 + o.z)), 2)
+        if (['lamp', 'streetlamp', 'vending', 'stall'].includes(o.type)) {
+          const y =
+            g.field.at(o.x, o.z) + (o.type === 'vending' ? 1.234 : o.type === 'stall' ? 1.378 : 1.749)
+          shine.push(
+            o.x,
+            y,
+            o.z,
+            2.04,
+            o.type === 'vending' ? 0x90dfff : 0xff9d32,
+            dark * (0.473 + 0.043 * sin(t * 1.29 + o.z)),
+            2
+          )
           shine.push(o.x, y, o.z, 0.848, 0xffb049, dark * 0.648, 2)
         }
       for (let l of this.art.u.lights.value)

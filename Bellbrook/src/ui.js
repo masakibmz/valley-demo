@@ -1,12 +1,27 @@
-import { demo } from './valley'
+import { themes, walls, isBuilding, isPath } from './themes'
 
-import { labels, modes, tools, saveText, setting } from './editor'
+import { labels, tools, saveText, setting } from './editor'
 import { weatherNames } from './weather'
 import { icon } from './icons'
 import { Handles } from './gizmos'
 const tag = (key, label, symbol = key, pos = 'below', cls = 'utility') =>
   `<button type="button" class="${cls}" data-act="${key}" aria-label="${label}" data-tip="${label}" data-pos="${pos}">${icon(symbol)}</button>`
-const faceNames = ['晨光山谷', '花下茶叙', '落日石桥', '小镇夜灯']
+const cityHints = {
+  path: '画柏油小巷，交叉成斑马线，跨河架铁桥',
+  paving: '画商店街石板路，跨河架步行桥',
+  wall: '拖出混凝土墙，遇路自动开涵洞',
+  fence: '沿河画一排白色铁护栏',
+  bamboo: '拖出竹垣，靠近庭院转角自动吸附',
+  adjust: '拖箭头调尺寸，点墙面换门窗招牌，选色后点楼体',
+}
+const tips = (e, m) =>
+  (e.map.theme === 'harukawa' && cityHints[m]) ||
+  descriptions[m] ||
+  (isBuilding(m)
+    ? '拖出' + e.label(m) + '的宽度和朝向，按住时滚轮调高'
+    : e.theme.trees.includes(m)
+      ? '点种' + e.label(m) + '，拖动成片生长'
+      : '点放' + e.label(m) + '，拖动决定朝向')
 const names = ['轻盈', '均衡', '细腻']
 const line = () => `<div class="rule"></div>`
 const descriptions = {
@@ -115,11 +130,24 @@ export class Interface {
       clearTimeout(this.resumeTimeout)
       this.resumeTimeout = setTimeout(() => this.$('#resume').classList.remove('show'), 1741)
     })
+    this.syncTheme()
     this.showClock()
     this.renderTools()
     this.history()
     this.syncSound()
     setTimeout(() => this.$('#hints').classList.add('gone'), 8250)
+  }
+  syncTheme() {
+    const e = this.editor,
+      city = e.map.theme === 'harukawa'
+    this.root.classList.toggle('city', city)
+    this.$('.brand').innerHTML =
+      icon(city ? 'sakura' : 'crest') + '<span>' + e.theme.name + '</span>' + icon('down')
+    this.$('.brand').setAttribute('aria-label', e.theme.name + ' · 世界菜单')
+    this.$('[data-act="build"]').innerHTML = icon(city ? 'town' : 'build')
+    this.$('[data-act="road"]').setAttribute('data-tip', e.label('road') + '  4')
+    this.$('[data-act="forest"]').setAttribute('data-tip', e.label('forest') + '  2')
+    document.title = '铃溪谷 · ' + e.theme.title
   }
   walkControls() {
     const w = this.editor.walking
@@ -199,31 +227,42 @@ export class Interface {
         e.size.toFixed(1) +
         '</small></div>'
     } else {
-      content = modes[k]
+      content = e
+        .options(k)
         .map(
           (s) =>
-            `<button class="option ${s === m ? 'on' : ''}" data-act="mode" data-name="${s}" aria-pressed="${s === m}">${labels[s]}</button>`
+            `<button class="option ${s === m ? 'on' : ''}" data-act="mode" data-name="${s}" aria-pressed="${s === m}">${e.label(s)}</button>`
         )
         .join('')
-      if (k === 'land' || k === 'forest' || m === 'path') {
+      if (k === 'land' || k === 'forest' || isPath(m)) {
         let min = k === 'land' ? 0.81 : 0.63,
           max = k === 'land' ? 4.39 : k === 'forest' ? 1.81 : 1.86
         content += `<div class="ruler">${icon('diameter')}<input type="range" aria-label="笔刷大小" id="radius" min="${min}" max="${max}" step=".01" value="${e.size}"><small id="radiusValue">${e.size.toFixed(1)}</small></div>`
       }
-      if (m === 'house' || m === 'tower' || m === 'adjust') {
+      if (isBuilding(m) || m === 'adjust') {
+        const wall = e.palette === 'plaster'
+        const colors = wall ? walls.map((c) => '#' + c.toString(16)) : e.theme.colors
+        const names = wall ? ['杏仁', '月白', '赤陶', '青瓷', '蔷薇', '米黄'] : e.theme.names
+        const active = m === 'adjust' ? e.dye : e[e.palette]
         content +=
           '<div class="palette">' +
-          ['砖红', '黛蓝', '蜜糖', '铜绿']
+          (e.map.theme === 'valley'
+            ? '<button data-act="material" class="material" data-tip="切换屋顶与墙面">' +
+              (wall ? '墙面' : '屋瓦') +
+              icon('down') +
+              '</button>'
+            : '') +
+          names
             .map(
               (label, j) =>
-                `<button aria-label="${label}瓦" class="swatch ${j === (m === 'adjust' ? e.dye : e.roof) ? 'on' : ''}" data-act="roof" data-index="${j}" data-tip="${label}瓦" style="--pigment:${['#c96645', '#526990', '#dba04b', '#468782'][j]}"></button>`
+                `<button aria-label="${label}" class="swatch ${active === j ? 'on' : ''}" data-act="roof" data-index="${j}" data-tip="${label}" style="--pigment:${colors[j]}"></button>`
             )
             .join('') +
           '</div>'
       }
     }
     this.tray.innerHTML =
-      `<div class="instruction">${descriptions[m]}</div>` +
+      `<div class="instruction">${tips(e, m)}</div>` +
       (content ? `<div class="subtools">${content}</div>` : '')
     this.showClock()
   }
@@ -275,22 +314,30 @@ export class Interface {
     }
     this.open = kind
     const e = this.editor
-    const title = kind === 'menu' ? '我的山谷' : kind === 'photo' ? '取景手记' : '在铃溪谷散步'
+    const title =
+      kind === 'menu' ? '我的世界' : kind === 'photo' ? '取景手记' : '在' + e.theme.name + '散步'
     const button = (key, label, ico = key) =>
       `<button data-act="${key}" class="row">${icon(ico)}${label}</button>`
     let content = ''
     if (kind === 'menu')
       content = `
-   <p class="desc">每一笔都会保存在这台设备的当前浏览器里。</p>
-   ${button('save', '导出存档')}${button('load', '载入存档')}${line()}
-   ${button('blank', '新建一片草地', 'new')}${button('demo', '回到示范山谷', 'home')}
-   <p class="quiet">切换场景后可以用撤销找回上一幅作品。</p>
+   <div class="worlds">${Object.entries(themes)
+     .map(([id, t]) => {
+       const c = id === 'harukawa'
+       return `<div class="worldrow ${c ? 'sakura' : ''} ${id === e.map.theme ? 'current' : ''}">
+       <button data-act="${c ? 'harukawa' : 'demo'}" class="worldselect">${icon(c ? 'town' : 'build')}<span>${t.title}<small>打开示范图</small></span></button>
+       <button data-act="${c ? 'cityBlank' : 'blank'}" aria-label="${t.name}空白草地" class="newmap">${icon('new')}草地</button>
+     </div>`
+     })
+     .join('')}</div>
+   <p class="quiet">自动保存在本机。切换地图后可撤销，长期保留作品请导出存档。</p>
+   <div class="fileops">${button('save', '导出存档')}${button('load', '载入存档')}</div>
    ${line()}<label>画质</label><div class="choices">${names.map((name, i) => `<button class="option ${i === this.quality ? 'on' : ''}" data-act="quality" data-index="${i}">${name}</button>`).join('')}</div>
    ${button('full', '切换全屏', 'full')}`
     if (kind === 'photo')
       content = `
    <p class="desc">点选一个镜头，或直接转到你喜欢的角度。</p>
-   <div class="views">${faceNames.map((name, i) => `<button class="view" data-act="scene" data-index="${i}"><span>0${i + 1}</span>${name}</button>`).join('')}</div>
+   <div class="views">${e.theme.photos.map((name, i) => `<button class="view" data-act="scene" data-index="${i}"><span>0${i + 1}</span>${name}</button>`).join('')}</div>
    <label class="lens">景深 <input id="lens" type="range" min="0" max="2.3" step=".05" value="${e.art.u.bokeh.value}" aria-label="景深"></label>${line()}
    ${button('hide', '隐藏工具栏　H', 'hide')}
    <button class="snap" data-act="capture">${icon('photo')} 保存 4K 照片</button>
@@ -340,10 +387,15 @@ export class Interface {
         this.showClock()
         e.audio.ping()
         break
+      case 'material':
+        e.palette = e.palette === 'plaster' ? 'roof' : 'plaster'
+        e.dye = null
+        this.renderTools()
+        break
       case 'roof': {
         const id = Number(b.dataset.index)
         if (e.mode === 'adjust') e.dye = e.dye === id ? null : id
-        else e.roof = id
+        else e[e.palette] = id
         this.renderTools()
         e.audio.ping()
         break
@@ -382,10 +434,14 @@ export class Interface {
         break
       case 'blank':
       case 'demo':
-        e.replace(demo(a === 'blank'))
+      case 'cityBlank':
+      case 'harukawa': {
+        const blank = a === 'blank' || a === 'cityBlank'
+        e.showWorld(a === 'harukawa' || a === 'cityBlank' ? 'harukawa' : 'valley', blank)
         this.closePanel()
-        this.toast(a === 'blank' ? '一片新草地，试着拉出第一栋小屋吧' : '已恢复示范山谷')
+        this.toast(e.theme.name + (blank ? ' · 空白草地' : ' · 示范图'))
         break
+      }
       case 'quality':
         this.quality = Number(b.dataset.index)
         this.onResize(this.quality)
@@ -432,7 +488,8 @@ export class Interface {
       const image = await new Promise((resolve) => e.canvas.toBlob(resolve, 'image/png'))
       if (!image) throw Error('empty')
       saveText(
-        '铃溪谷-' +
+        e.theme.name +
+          '-' +
           hourLabel(e.map.hour).replace(':', '') +
           '-' +
           new Date().toISOString().slice(11, 19).replaceAll(':', '') +

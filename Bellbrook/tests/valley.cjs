@@ -369,6 +369,7 @@ async function run() {
       await page.setInputFiles('#loadfile', extra)
       await page.waitForFunction(() => bell.map.blank)
       const m = await stats()
+      assert.equal(await page.evaluate(() => bell.map.theme), 'valley')
       assert.ok(
         m.waterfalls === 1 && m.homes === 2 && m.gates > 0 && m.bridges > 0 && m.stairs > 0 && m.boats === 1
       )
@@ -893,6 +894,258 @@ async function run() {
       JSON.stringify(navigation)
     )
     console.log('v2 · boat avoidance on a narrow channel', navigation)
+    // Both catalogues are live, through the very same pointer/undo/save paths.
+    const worldSelect = async (id) => {
+      await action('menu')
+      await action(id)
+      await settle()
+    }
+    await worldSelect('blank')
+    await press('3')
+    const swatch = (i) => page.locator('[data-act="roof"]').nth(i).click()
+    const sceneKinds = () =>
+      page.evaluate(() => [
+        bell.map.theme,
+        bell.map.buildings.map((o) => o.type),
+        bell.map.props.map((o) => o.type),
+      ])
+    await mode('mill')
+    await swatch(4)
+    await action('material')
+    await swatch(3)
+    await touch(await at(-5, -2.57))
+    await mode('arcade')
+    await touch(await at(0.08, -2.77))
+    await mode('pavilion')
+    await touch(await at(5.36, -2.478))
+    for (const [j, key] of ['cart', 'well', 'signpost'].entries()) {
+      await mode(key)
+      await touch(await at(-3 + j * 3, 1.38))
+    }
+    assert.deepEqual(await sceneKinds(), [
+      'valley',
+      ['mill', 'arcade', 'pavilion'],
+      ['cart', 'well', 'signpost'],
+    ])
+    const spin = await page.evaluate(() => {
+      const g = bell.garden,
+        m = bell.map.buildings[0],
+        sail = g.sails[0],
+        before = sail.rotation.z
+      g.tick((bell.simTime += 0.3), 0.03)
+      return [m.roof, m.plaster, g.sails.length, Math.abs(sail.rotation.z - before) > 0.01]
+    })
+    assert.deepEqual(spin, [4, 3, 1, true])
+    const farm = await state()
+    await worldSelect('harukawa')
+    await press('Control+z')
+    assert.equal(await state(), farm)
+    assert.equal(await page.locator('.brand span').innerText(), '铃溪谷')
+    await press('Control+y')
+    await settle()
+    assert.equal(await page.locator('.brand span').innerText(), '晴川町')
+    const town = await page.evaluate(() => {
+      const e = bell,
+        g = e.garden,
+        u = g.items,
+        m = e.map,
+        slots = {}
+      const types = new Set(m.buildings.map((o) => o.type)),
+        props = new Set(m.props.map((o) => o.type))
+      for (const o of [...m.buildings, ...m.props]) {
+        const mesh = u.get(o.id).obj
+        if (!mesh.visible) throw Error('Invisible module ' + o.type)
+        mesh.traverse((q) => {
+          if (!q.isMesh) return
+          const info = q.geometry.attributes.info
+          for (let j = 0; j < info.count; j++) {
+            const k = info.getX(j)
+            slots[k] = (slots[k] || 0) + 1
+          }
+        })
+      }
+      const paths = g.paths.map((p) => u.get(p.id).obj.userData)
+      const total = (k) => paths.reduce((n, p) => n + p[k], 0)
+      const train = g.town.userData.train,
+        x = train.position.x
+      g.tick((e.simTime += 0.148), 0.04)
+      return {
+        types: [...types].sort(),
+        props: [...props].sort(),
+        spans: paths.flatMap((p) => p.spans).sort(),
+        manholes: total('manholes'),
+        zebra: total('zebra'),
+        rails: total('rails'),
+        railsMove: Math.abs(x - train.position.x) > 0.1,
+        storeys: Math.max(...m.buildings.map((o) => u.get(o.id).obj.userData.floors)),
+        slots: [24, 25, 26, 27, 28, 29, 30, 31].map((k) => slots[k]),
+        copper: !!g.wires,
+        boats: e.life.boats.length,
+        people: e.life.people.length,
+        alleys: m.paths.filter((p) => !p.stone).length,
+        iron: m.walls.filter((p) => p.fence && !p.bamboo).length,
+        bamboo: m.walls.filter((p) => p.bamboo).length,
+        lit: e.art.u.japanese.value,
+        weather: m.weather,
+      }
+    })
+    assert.deepEqual(town.types, ['apartment', 'machiya', 'office', 'residence', 'station', 'store'])
+    assert.deepEqual(town.props, ['bicycle', 'bus', 'pole', 'post', 'stall', 'streetlamp', 'vending'])
+    assert.deepEqual(town.spans, ['concrete', 'iron'])
+    assert.ok(
+      town.railsMove &&
+        town.rails >= 8 &&
+        town.manholes >= 2 &&
+        town.zebra >= 2 &&
+        town.storeys >= 4 &&
+        town.slots.every((n) => n > 0),
+      JSON.stringify(town)
+    )
+    assert.ok(
+      town.people >= 15 &&
+        town.boats === 2 &&
+        town.copper &&
+        town.alleys &&
+        town.iron &&
+        town.bamboo &&
+        town.lit === 1
+    )
+    console.log('v2 · six city façades, seven street props, moving train and automatic crossings', town)
+    await action('photo')
+    const cameraNames = await page.locator('[data-act="scene"]').allTextContents()
+    assert.equal(new Set(cameraNames).size, 4)
+    assert.match(cameraNames[0], /樱花运河/)
+    const viewpoints = new Set()
+    for (let i = 0; i < 4; i++) {
+      await page.locator('[data-act="scene"]').nth(i).click()
+      const cam = await page.evaluate(() => [
+        bell.aim.target.toArray(),
+        bell.aim.distance,
+        bell.map.hour,
+        bell.art.u.localHour.value,
+      ])
+      assert.equal(cam[2], cam[3])
+      viewpoints.add(JSON.stringify(cam[0]))
+    }
+    assert.equal(viewpoints.size, 4)
+    await action('clock')
+    await page.locator('[data-weather="rain"]').click()
+    await settle()
+    const rainyPhoto = page.waitForEvent('download')
+    await press('p')
+    const nightShot = await rainyPhoto
+    assert.match(nightShot.suggestedFilename(), /^晴川町/)
+    const townPNG = fs.readFileSync(await nightShot.path())
+    assert.deepEqual([townPNG.readUInt32BE(16), townPNG.readUInt32BE(20)], [3840, 2160])
+    await page.waitForFunction(() => !bell.capture)
+    const citySave = await state()
+    await page.reload()
+    await ready()
+    assert.equal(await state(), citySave)
+    assert.equal((await stats()).gl, 0)
+    await press('v')
+    await page.waitForFunction(() => bell.walking?.travel > 0.193)
+    await press('Escape')
+    await page.waitForFunction(() => !bell.walking)
+    await worldSelect('cityBlank')
+    assert.deepEqual(await sceneKinds(), ['harukawa', [], []])
+    await press('3')
+    await mode('office')
+    assert.equal(await page.locator('.swatch').count(), 6)
+    await swatch(1)
+    await drag(await at(-2.1, -1.24), await at(2.17, -1.24), 13)
+    await page.waitForTimeout(508)
+    const built = await page.evaluate(() => bell.map.buildings[0])
+    assert.ok(built.type === 'office' && built.roof === 1 && built.w > 3.981, JSON.stringify(built))
+    const windowPt = await page.evaluate(() => {
+      const e = bell,
+        o = e.map.buildings[0],
+        p = e.garden.items.get(o.id).obj
+      const q = p.userData.plan.sides[0].slots.find((s) => s.row === 1 && s.style === 'window')
+      return e.project({ x: q.point.x, y: p.position.y + q.y + q.h * 0.5, z: q.point.z })
+    })
+    await mode('adjust')
+    await touch(windowPt)
+    assert.ok(Object.values(JSON.parse(await state()).buildings[0].facade || {}).includes('shutters'))
+    await swatch(4)
+    await touch(windowPt)
+    assert.equal(JSON.parse(await state()).buildings[0].roof, 4)
+    await press('x')
+    await page.mouse.move(windowPt.x, windowPt.y)
+    await page.waitForFunction(() => bell.eraser.hover?.type === 'office')
+    assert.match(await page.evaluate(() => bell.ui.handles.tag.textContent), /窄商楼/)
+    await touch(windowPt)
+    assert.deepEqual(await sceneKinds(), ['harukawa', [], []])
+    await press('Control+z')
+    assert.equal(JSON.parse(await state()).buildings[0].roof, 4)
+    const fixedCity = await state()
+    await blankScene({ theme: 'harukawa' })
+    await press('4')
+    await mode('wall')
+    await stroke([
+      [-5, -1.9],
+      [-2.7, -0.53],
+      [0, 0.086],
+      [2.7, -0.54],
+      [5, -1.91],
+    ])
+    await mode('paving')
+    await stroke([
+      [0, -4.72],
+      [0.01, -1.92],
+      [0, 2.83],
+    ])
+    await mode('path')
+    await stroke([
+      [-4, 1.87],
+      [-0.01, 1.89],
+      [4, 1.87],
+    ])
+    const curb = await page.evaluate(() => {
+      const { map, field, garden: g } = bell
+      return [
+        g.items.get(map.walls[0].id).obj.userData.gates.length,
+        field.cover[field.index(2, 1.89) * 4 + 3],
+        field.cover[field.index(0, -2) * 4 + 3],
+        ...map.paths.map((p) => g.items.get(p.id).obj.userData.paving),
+      ]
+    })
+    assert.deepEqual(curb, [1, 255, 0, 'pavers', 'asphalt'])
+    await press('Control+z')
+    assert.equal(await page.evaluate(() => bell.field.cover[bell.field.index(2, 1.89) * 4 + 3]), 0)
+    await worldSelect('blank')
+    await page.setInputFiles('#loadfile', {
+      name: '晴川町.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(fixedCity),
+    })
+    await page.waitForFunction(() => bell.map.theme === 'harukawa')
+    assert.equal(await state(), fixedCity)
+    const legacyFile = path.join(project, '溪畔花屋-演示存档.json')
+    const legacyMap = fs.existsSync(legacyFile) ? fs.readFileSync(legacyFile, 'utf8') : farm
+    await page.evaluate((data) => {
+      const old = JSON.parse(data)
+      delete old.theme
+      delete old.weather
+      window.addEventListener(
+        'pagehide',
+        () => localStorage.setItem('bellbrook.v1.valley', JSON.stringify(old)),
+        { once: true }
+      )
+    }, legacyMap)
+    await page.reload()
+    await ready()
+    assert.deepEqual(
+      await page.evaluate(() => [
+        bell.map.theme,
+        bell.map.weather,
+        bell.map.buildings.length,
+        bell.art.u.japanese.value,
+      ]),
+      ['valley', 'clear', JSON.parse(legacyMap).buildings.length, 0]
+    )
+    assert.equal((await stats()).gl, 0)
+    console.log('v2 · world undo, city colour, window, erase, rain 4K, JSON and legacy storage passed')
     assert.equal(problems.length, 0, problems.slice(0, 3).join('\n'))
     console.log('PASS · offline, mouse, brushes, animation, village life, save/load, 4K, WebGL')
   } finally {

@@ -1,4 +1,7 @@
 import { v, at, rng, PI, tau, sin, cos, tint } from './math'
+import { streetside } from './street'
+import { cityProps } from './themes'
+import { extraProp } from './landmarks'
 import { Batch, K } from './mesh'
 import { lantern, ivy } from './houses'
 const wood = 0x97593e,
@@ -155,7 +158,9 @@ export function furnish(mat, o) {
     r = rng(o.id * 92)
   if (o.type === 'tea') tea(b, r)
   else if (o.type === 'lamp') lamp(b, r)
-  else bench(b, r)
+  else if (o.type === 'bench') bench(b, r)
+  else if (cityProps.includes(o.type)) streetside(b, r, o)
+  else extraProp(b, r, o.type)
   let mesh = b.mesh(mat)
   mesh.userData.mapId = o.id
   return mesh
@@ -165,7 +170,10 @@ export function seats(prop) {
   if (prop.type === 'tea')
     for (let s of [-1, 1])
       q.push({ ...at(prop, 0.636 * s, 0), side: s, rot: prop.a - PI * 0.5 * s, tea: true, prop })
-  if (prop.type === 'bench')
+  if (prop.type === 'stall')
+    for (const s of [-1, 1])
+      q.push({ ...at(prop, s * 0.489, 0.867), side: s, rot: prop.a + PI, tea: true, prop, stall: true })
+  if (prop.type === 'bench' || prop.type === 'bus')
     for (let s of [-1, 1]) q.push({ ...at(prop, 0.33 * s, 0), side: s, rot: prop.a, tea: false, prop })
   return q
 }

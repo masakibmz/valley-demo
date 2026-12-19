@@ -1,3 +1,4 @@
+import { roofHeight, isFlat, cityHouses, levels } from './themes'
 import { abs, at, clamp, cos, dist, hypot, local, max, min, nearest, PI, round, sin, tau } from './math'
 
 export const fittingNames = {
@@ -29,8 +30,9 @@ function footprint(o, x, z) {
 }
 function roofAt(o, x, z) {
   if (o.type === 'tower') return max(0, 1 - hypot(x - o.x, z - o.z) / (o.w * 0.5 + 0.16)) * (o.w + 0.21)
+  if (isFlat(o.type)) return 0.237
   const q = local(o, x, z)
-  return max(0, 1 - abs(q.z) / (o.d * 0.5 + 0.238)) * (o.d * 0.729 + 0.086)
+  return max(0, 1 - abs(q.z) / (o.d * 0.5 + 0.238)) * roofHeight(o)
 }
 function pathNear(p, paths) {
   for (const line of paths) {
@@ -142,6 +144,48 @@ export function facadePlan(o, buildings = [], paths = [], base = (_o) => 0) {
         w
       )
       if (o.h > 3.01) add(0, true, 0, 'window', min(0.374, R * 0.45), o.h - 1.516, 0.737, w)
+    } else if (cityHouses.includes(o.type)) {
+      const count = levels(o),
+        floor = o.h / count
+      const shop = ['machiya', 'store', 'station'].includes(o.type)
+      for (let k = 0; k < count; k++) {
+        let n = max(1, round(w / (shop && k === 0 ? 1.183 : 1.39)))
+        if (k === 0 && i === 0 && n % 2 === 0) n++
+        const bay = w / n
+        for (let j = 0; j < n; j++) {
+          const x = (j + 0.5 - n / 2) * bay
+          let style = 'window'
+          if (!i && !k && j === (n - 1) / 2)
+            style =
+              { machiya: 'canopy', store: 'sign', residence: 'pergola', office: 'sign' }[o.type] || 'door'
+          else if (
+            !i &&
+            k > 0 &&
+            (o.type === 'apartment' ||
+              (j === Math.floor((n - 1) / 2) && ['residence', 'machiya'].includes(o.type)))
+          )
+            style = 'balcony'
+          else if (o.type === 'residence' && (i + j) % 3 === 0) style = 'shutters'
+          else if (i === 2 && j === 0 && !k && !shop) style = 'bare'
+          const tall = !k && shop && i === 0
+          add(
+            x,
+            k > 0,
+            (k ? 10 * (k - 1) : 0) + j,
+            style,
+            bay * (tall ? 0.869 : 0.691),
+            floor * k + (tall ? 0.169 : 0.48),
+            min(tall ? 1.21 : 1.052, floor * 0.559),
+            bay
+          )
+          const q = side.slots.at(-1)
+          q.row = k
+          if (q.isDoor) {
+            q.w = bay * 0.818
+            q.h = min(1.563, floor - 0.22)
+          }
+        }
+      }
     } else {
       let n = max(1, Math.floor(w / 1.209))
       if (i === 0 && n % 2 === 0) n += 1
@@ -150,7 +194,7 @@ export function facadePlan(o, buildings = [], paths = [], base = (_o) => 0) {
         const x = front ? 0 : ((j - (n - 1) * 0.5) * w) / n
         let fit = front ? 'door' : o.fancy === 1 ? 'window' : 'shutters'
         if (front && o.fancy !== 1 && w >= 2.769) fit = ['canopy', 'pergola', 'door'][o.id % 3]
-        if (o.arcade && !front) fit = 'bare'
+        if (o.type === 'arcade' || o.type === 'pavilion' || o.arcade) fit = front ? 'door' : 'bare'
         add(
           x,
           false,

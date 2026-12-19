@@ -8,18 +8,21 @@ uniform vec3 zenith;
 uniform float day;
 uniform float sunset;
 uniform float clock;
+uniform float localHour;
 uniform float focus;
 uniform float fogStrength;
 uniform float humidity;
 uniform float rain;
 uniform float streetView;
+uniform float japanese;
 uniform float mirror;
 float noise(vec2 p){return texture2D(paper,p/256.).r;}
 vec4 plot(vec2 p){return texture2D(field,(p/60.+.5)*(384./385.)+.5/385.);}
 vec3 skyColour(vec3 ray){
  float y=max(.0,ray.y);
  float halo=max(.0,dot(ray,sunDir));
- vec3 sky=mix(air,zenith,smoothstep(-.08,.72,y));
+ vec3 sky=mix(air,zenith,smoothstep(-.08,.72-japanese*.246,y));
+ sky+=vec3(.161,.058,.011)*sunset*japanese*(1.-smoothstep(.01,.335,y));
  sky+=sunshine*pow(halo,22.)*.26+vec3(1.,.98,.9)*pow(halo,700.)*.55;
  vec2 q=ray.xz/max(.05,y+.04)*2.3+clock*.006;
  float cloud=noise(q*1.2)*.54+noise(q*2.9)*.27+noise(q*6.4)*.14+noise(q*15.)*.05;
