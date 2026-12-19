@@ -1,0 +1,391 @@
+import { demo } from './valley'
+
+import { labels, modes, tools, saveText, setting } from './editor'
+import { icon } from './icons'
+import { Handles } from './gizmos'
+const tag = (key, label, symbol = key, pos = 'below', cls = 'utility') =>
+  `<button type="button" class="${cls}" data-act="${key}" aria-label="${label}" data-tip="${label}" data-pos="${pos}">${icon(symbol)}</button>`
+const faceNames = ['晨光山谷', '花下茶叙', '落日石桥', '小镇夜灯']
+const names = ['轻盈', '均衡', '细腻']
+const line = () => `<div class="rule"></div>`
+const descriptions = {
+  hill: '按住隆起山丘，拖动延展山脊',
+  water: '向下挖出湖面，连笔画成小河',
+  cascade: '从泉眼往下游拖动，松手形成瀑布和水潭',
+  flat: '轻刷山地或水面，恢复草地',
+  cherry: '点种樱花，拖动成林',
+  lime: '点种绿树，拖动成林',
+  maple: '点种红枫，拖动成林',
+  pine: '点种云杉，拖动成林',
+  flowers: '轻刷草地，长出一簇野花',
+  house: '沿屋脊拖动定宽，按住时滚轮调高',
+  tower: '向上拉高，左右拖动改变塔身粗细',
+  tea: '点放茶桌，拖动决定朝向',
+  bench: '点放长椅，拖动决定朝向',
+  lamp: '点放一盏暖灯',
+  adjust: '拖动调宽高，Shift 搬家，选瓦色后点屋顶换色',
+  path: '拖着画路，穿墙成拱，遇水成桥',
+  wall: '从起点拖到终点，与小路交叉自动开门',
+  fence: '拖出一段木篱笆，给小路留出口',
+  erase: '点选房屋、树木、道路或摆件移除',
+  sun: '拖动太阳，或让时间自动流动',
+}
+const format = (x) => String(Math.floor(x)).padStart(2, '0')
+const hourLabel = (n) => format(n % 24) + ':' + format((n * 60) % 60)
+export class Interface {
+  constructor(editor, quality, onResize) {
+    this.editor = editor
+    editor.ui = this
+    this.hidden = false
+    this.quality = quality
+    this.onResize = onResize
+    this.root = document.getElementById('ui')
+    this.root.innerHTML = `
+   <header class="hud">
+    <button data-act="menu" class="brand" aria-label="铃溪谷 · 山谷菜单">${icon('crest')}<span>铃溪谷</span>${icon('down')}</button>
+    <button data-act="clock" class="clock" aria-label="调节时间"></button>
+    <div class="right"><div class="tools history">${tag('undo', '撤销  Ctrl Z')}${tag('redo', '重做  Ctrl Y')}</div>
+    <div class="tools">${tag('home', '回到全景  F')}${tag('audio', '声音  M')}${tag('photo', '拍照  P')}${tag('help', '操作手册')}</div>
+    </div>
+   </header>
+   <div class="dock hud">
+    <div id="tray"></div>
+    <div id="paint">${tools.map((k, i) => tag(k, labels[k] + '  ' + (i === 5 ? 'X' : i + 1), k, 'above', 'paint ' + k)).join('')}</div>
+   </div>
+   <div class="hints hud" id="hints"><span>右键旋转</span><i></i><span>中键平移</span><i></i><span>滚轮缩放</span></div>
+   <div id="message" role="status"></div>
+   <div id="panel" class="hud"></div>
+   <button id="resume" data-act="resume" aria-label="显示工具栏">${icon('left')} 显示工具</button>
+   <input type="file" accept=".json,application/json" hidden id="loadfile">`
+    this.$ = (q) => this.root.querySelector(q)
+    this.handles = new Handles(editor, this)
+    this.tray = this.$('#tray')
+    this.panel = this.$('#panel')
+    this.root.addEventListener('click', (e) => {
+      if (!(e.target instanceof Element)) return
+      const btn = e.target.closest('button')
+      if (!btn || btn.disabled) return
+      this.act(btn.dataset.act, btn)
+    })
+    this.root.addEventListener('input', (e) => {
+      if (!(e.target instanceof HTMLInputElement)) return
+      if (e.target.id === 'radius') {
+        editor.sizes[editor.tool] = Number(e.target.value)
+        this.$('#radiusValue').textContent = Number(e.target.value).toFixed(1)
+      }
+      if (e.target.id === 'hours') {
+        editor.auto = false
+        editor.setDay(Number(e.target.value))
+        if (this.lastTick !== Math.floor(editor.map.hour)) {
+          editor.audio.ping('ui')
+          this.lastTick = Math.floor(editor.map.hour)
+        }
+      }
+      if (e.target.id === 'lens') {
+        editor.art.u.bokeh.value = Number(e.target.value)
+        setting('bokeh', Number(e.target.value))
+      }
+    })
+    this.root.addEventListener('change', (e) => {
+      if (!(e.target instanceof HTMLInputElement)) return
+      if (e.target.id === 'hours') editor.save()
+      if (e.target.id === 'loadfile') {
+        editor.import(e.target.files[0])
+        e.target.value = ''
+        this.closePanel()
+      }
+    })
+    editor.canvas.addEventListener(
+      'pointerdown',
+      () => {
+        this.closePanel()
+        this.$('#hints').classList.add('gone')
+      },
+      { capture: true }
+    )
+    window.addEventListener('pointermove', () => {
+      if (!this.hidden) return
+      this.$('#resume').classList.add('show')
+      clearTimeout(this.resumeTimeout)
+      this.resumeTimeout = setTimeout(() => this.$('#resume').classList.remove('show'), 1741)
+    })
+    this.showClock()
+    this.renderTools()
+    this.history()
+    this.syncSound()
+    setTimeout(() => this.$('#hints').classList.add('gone'), 8250)
+  }
+  showClock() {
+    const e = this.editor,
+      n = e.map.hour
+    const text = hourLabel(n)
+    if (text !== this.clockText) {
+      this.$('.clock').innerHTML = icon(n < 5.8 || n > 18.74 ? 'moon' : 'sun') + '<span>' + text + '</span>'
+      this.clockText = text
+    }
+    if (this.$('#hours')) {
+      this.$('#stamp').textContent = text
+      if (document.activeElement !== this.$('#hours') || e.auto) this.$('#hours').value = n
+      this.$('#cycle').innerHTML = icon(e.auto ? 'pause' : 'play')
+      this.$('#cycle').setAttribute('aria-label', e.auto ? '暂停时间' : '播放昼夜')
+    }
+  }
+  history() {
+    this.$('[data-act="undo"]').disabled = !this.editor.past.length
+    this.$('[data-act="redo"]').disabled = !this.editor.future.length
+  }
+  renderTools() {
+    const e = this.editor,
+      m = e.mode,
+      k = e.tool
+    this.$('#paint')
+      .querySelectorAll('button')
+      .forEach((btn) => {
+        const active = btn.dataset.act === k
+        btn.classList.toggle('active', active)
+        btn.setAttribute('aria-pressed', active)
+      })
+    this.root.classList.toggle('editing', !!k)
+    this.tray.innerHTML = ''
+    if (!k) return
+    this.$('#hints').classList.add('gone')
+    let content = ''
+    if (k === 'time') {
+      content = `<div class="day">${icon('moon')}<input id="hours" type="range" aria-label="昼夜时间" min="0" max="24" step="0.02" value="${e.map.hour}">${icon('sun')}<b id="stamp"></b><button id="cycle" data-act="auto"></button></div>`
+    } else if (k !== 'erase') {
+      content = modes[k]
+        .map(
+          (s) =>
+            `<button class="option ${s === m ? 'on' : ''}" data-act="mode" data-name="${s}" aria-pressed="${s === m}">${labels[s]}</button>`
+        )
+        .join('')
+      if (k === 'land' || k === 'forest' || m === 'path') {
+        let min = k === 'land' ? 0.81 : 0.63,
+          max = k === 'land' ? 4.39 : k === 'forest' ? 1.81 : 1.86
+        content += `<div class="ruler">${icon('diameter')}<input type="range" aria-label="笔刷大小" id="radius" min="${min}" max="${max}" step=".01" value="${e.size}"><small id="radiusValue">${e.size.toFixed(1)}</small></div>`
+      }
+      if (m === 'house' || m === 'tower' || m === 'adjust') {
+        content +=
+          '<div class="palette">' +
+          ['砖红', '黛蓝', '蜜糖', '铜绿']
+            .map(
+              (label, j) =>
+                `<button aria-label="${label}瓦" class="swatch ${j === (m === 'adjust' ? e.dye : e.roof) ? 'on' : ''}" data-act="roof" data-index="${j}" data-tip="${label}瓦" style="--pigment:${['#c96645', '#526990', '#dba04b', '#468782'][j]}"></button>`
+            )
+            .join('') +
+          '</div>'
+      }
+    }
+    this.tray.innerHTML =
+      `<div class="instruction">${descriptions[m]}</div>` +
+      (content ? `<div class="subtools">${content}</div>` : '')
+    this.showClock()
+  }
+  toast(message, delay = 2480) {
+    const box = this.$('#message')
+    box.textContent = message
+    box.classList.add('show')
+    clearTimeout(this.messageTimeout)
+    this.messageTimeout = setTimeout(() => box.classList.remove('show'), delay)
+  }
+  closePanel() {
+    if (!this.open) return false
+    this.open = null
+    this.panel.innerHTML = ''
+    return true
+  }
+  close() {
+    if (this.hidden) {
+      this.hide()
+      return true
+    }
+    return this.closePanel()
+  }
+  hasModal() {
+    return this.open === 'help'
+  }
+  hide() {
+    this.closePanel()
+    this.hidden = !this.hidden
+    this.root.classList.toggle('zen', this.hidden)
+    this.editor.art.u.brush.value.z = -1
+  }
+  syncSound() {
+    const on = this.editor.audio.enabled
+    this.$('[data-act="audio"]').innerHTML = icon(on ? 'audio' : 'mute')
+    this.$('[data-act="audio"]').setAttribute('aria-pressed', on)
+  }
+  sound() {
+    const e = this.editor
+    e.audio.set(!e.audio.enabled)
+    setting('sound', e.audio.enabled)
+    this.syncSound()
+    e.audio.ping()
+  }
+  pop(kind, force = false) {
+    if (this.open === kind && !force) {
+      this.closePanel()
+      return
+    }
+    this.open = kind
+    const e = this.editor
+    const title = kind === 'menu' ? '我的山谷' : kind === 'photo' ? '取景手记' : '在铃溪谷散步'
+    const button = (key, label, ico = key) =>
+      `<button data-act="${key}" class="row">${icon(ico)}${label}</button>`
+    let content = ''
+    if (kind === 'menu')
+      content = `
+   <p class="desc">每一笔都会保存在这台设备的当前浏览器里。</p>
+   ${button('save', '导出存档')}${button('load', '载入存档')}${line()}
+   ${button('blank', '新建一片草地', 'new')}${button('demo', '回到示范山谷', 'home')}
+   <p class="quiet">切换场景后可以用撤销找回上一幅作品。</p>
+   ${line()}<label>画质</label><div class="choices">${names.map((name, i) => `<button class="option ${i === this.quality ? 'on' : ''}" data-act="quality" data-index="${i}">${name}</button>`).join('')}</div>
+   ${button('full', '切换全屏', 'full')}`
+    if (kind === 'photo')
+      content = `
+   <p class="desc">点选一个镜头，或直接转到你喜欢的角度。</p>
+   <div class="views">${faceNames.map((name, i) => `<button class="view" data-act="scene" data-index="${i}"><span>0${i + 1}</span>${name}</button>`).join('')}</div>
+   <label class="lens">景深 <input id="lens" type="range" min="0" max="2.3" step=".05" value="${e.art.u.bokeh.value}" aria-label="景深"></label>${line()}
+   ${button('hide', '隐藏工具栏　H', 'hide')}
+   <button class="snap" data-act="capture">${icon('photo')} 保存 4K 照片</button>
+   <p class="quiet">3840 × 2160 · 无界面 PNG</p>`
+    if (kind === 'help')
+      content = `
+   <p class="desc">从底部选一支画笔，用左键点一下或拖一笔。收笔后，轻点居民和他们打个招呼。</p>
+   <ul class="manual">
+    <li>${icon('land')}<div><b>山水</b>按住抬高山丘。挖水连成河道，水面够宽、够长就会迎来小船。</div></li>
+    <li>${icon('forest')}<div><b>林木</b>沿着草地刷出树林。按住 Shift 滚动滚轮调笔刷大小。</div></li>
+    <li>${icon('build')}<div><b>营造</b>拖出屋脊，滚轮调高度。拉塔时上移增高，横移增宽。改造时拖房子调尺寸，Shift 搬家，Alt 旋转，Ctrl 调进深。选好瓦色再点屋顶可换色。R 转向。</div></li>
+    <li>${icon('road')}<div><b>小径</b>先拉一截石墙，再画条路穿过它。陡坡会长出石阶，横跨水面则架起桥梁。</div></li>
+    <li>${icon('time')}<div><b>日光</b>拖到傍晚看看亮灯的窗。入夜后，居民会沿路回家。</div></li>
+   </ul>
+   ${line()}<div class="keys"><span>右键旋转 · 中键平移 · 滚轮缩放</span><span>双击聚焦 · F 全景 · H 隐藏界面</span><span>1–5 选笔 · X 移除 · Esc 收笔 · Ctrl Z 撤销</span></div>`
+    this.panel.innerHTML = `<section class="paper ${kind}"><div class="panelhead"><h2>${title}</h2><button data-act="close" aria-label="关闭">${icon('close')}</button></div>${content}</section>`
+  }
+  act(a, b) {
+    const e = this.editor
+    if (tools.includes(a)) {
+      this.closePanel()
+      e.use(e.tool === a ? '' : a)
+      return
+    }
+    switch (a) {
+      case 'mode':
+        e.use(e.tool, b.dataset.name)
+        break
+      case 'auto':
+        e.auto = !e.auto
+        this.showClock()
+        e.audio.ping()
+        break
+      case 'roof': {
+        const id = Number(b.dataset.index)
+        if (e.mode === 'adjust') e.dye = e.dye === id ? null : id
+        else e.roof = id
+        this.renderTools()
+        e.audio.ping()
+        break
+      }
+      case 'home':
+        e.snap(0, false)
+        this.closePanel()
+        break
+      case 'undo':
+      case 'redo':
+        e.restore(a)
+        break
+      case 'clock':
+        this.closePanel()
+        e.use('time')
+        break
+      case 'audio':
+        this.sound()
+        break
+      case 'menu':
+      case 'photo':
+      case 'help':
+        this.pop(a)
+        e.audio.ping()
+        break
+      case 'close':
+        this.closePanel()
+        break
+      case 'save':
+        e.export()
+        this.closePanel()
+        break
+      case 'load':
+        this.$('#loadfile').click()
+        break
+      case 'blank':
+      case 'demo':
+        e.replace(demo(a === 'blank'))
+        this.closePanel()
+        this.toast(a === 'blank' ? '一片新草地，试着拉出第一栋小屋吧' : '已恢复示范山谷')
+        break
+      case 'quality':
+        this.quality = Number(b.dataset.index)
+        this.onResize(this.quality)
+        setting('quality', this.quality)
+        this.pop('menu', true)
+        break
+      case 'scene':
+        e.auto = false
+        e.snap(Number(b.dataset.index))
+        e.save()
+        break
+      case 'full':
+        this.fullscreen()
+        break
+      case 'hide':
+      case 'resume':
+        this.hide()
+        break
+      case 'capture':
+        this.photo()
+        break
+    }
+  }
+  async fullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen()
+      else await document.documentElement.requestFullscreen()
+    } catch {
+      this.toast('可按 F11 切换全屏')
+    }
+  }
+  async photo() {
+    const e = this.editor,
+      art = e.art
+    if (e.capture || e.gesture) return
+    e.capture = true
+    this.toast('正在冲印照片…', 8000)
+    try {
+      art.u.brush.value.z = -1
+      art.resize(3840, 2160, 2, true)
+      art.view(e.cur.target, e.cur.distance, e.cur.pitch, e.cur.yaw)
+      e.air.tick(e.simTime, 0)
+      art.render(e.simTime, true)
+      const image = await new Promise((resolve) => e.canvas.toBlob(resolve, 'image/png'))
+      if (!image) throw Error('empty')
+      saveText(
+        '铃溪谷-' +
+          hourLabel(e.map.hour).replace(':', '') +
+          '-' +
+          new Date().toISOString().slice(11, 19).replaceAll(':', '') +
+          '.png',
+        image,
+        'image/png'
+      )
+      this.toast('照片已导出 · 3840 × 2160')
+    } catch {
+      this.toast('未能导出照片，请关闭多余的图形程序后再试')
+    } finally {
+      e.capture = false
+      this.onResize(this.quality)
+      e.view(0.001)
+      e.air.tick(e.simTime, 0)
+      art.render(e.simTime, true)
+    }
+  }
+}

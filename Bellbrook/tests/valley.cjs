@@ -1,0 +1,362 @@
+const { chromium } = require('playwright-core')
+const path = require('node:path')
+const fs = require('node:fs')
+const { pathToFileURL } = require('node:url')
+const assert = require('node:assert/strict')
+const project = path.resolve(__dirname, '../..')
+const game = pathToFileURL(path.join(project, '铃溪谷.html')).href
+const exe =
+  process.env.BELL_BROWSER ||
+  ['Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe']
+    .flatMap((name) =>
+      [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
+        .filter(Boolean)
+        .map((dir) => path.join(dir, name))
+    )
+    .find((file) => fs.existsSync(file))
+const banks = () => {
+  const e = window.bell
+  const map = {
+    version: 1,
+    blank: true,
+    buildings: [
+      { id: 1, type: 'house', x: -4.7, z: -1.48, w: 3.11, h: 2.35, d: 2.48, a: 0, roof: 1, fancy: 1 },
+    ],
+    props: [{ id: 2, type: 'tea', x: 4, z: 0, a: 0 }],
+    trees: [],
+    paths: [],
+    walls: [],
+    brushes: [
+      {
+        id: 3,
+        type: 'water',
+        r: 2.25,
+        pts: Array.from({ length: 23 }, (_, i) => ({ x: 0, z: i * 0.412 - 4.53, f: 1 })),
+      },
+    ],
+    hour: 11,
+    next: 4,
+  }
+  const check = (bridge) => {
+    const t0 = performance.now()
+    if (bridge)
+      map.paths.push({
+        id: 4,
+        pts: [
+          { x: -4.67, z: 0.488 },
+          { x: -2.17, z: 0.528 },
+          { x: 3.436, z: 0.48 },
+        ],
+        w: 1.087,
+      })
+    map.next = 5
+    e.garden.rebuild(map, true)
+    const life = e.life,
+      person = life.people[0],
+      seat = life.network.tables[0]
+    life.unseat(person)
+    const h = person.home.end
+    person.pos.set(h.x, h.y, h.z)
+    const start = life.stats.bridges
+    const ok = life.visit(person, seat)
+    let wet = 0,
+      peak = 0,
+      elapsed = 0
+    const path = person.route.map((p) => [p.x, p.z, p.y])
+    for (let n = 0; n < 2600 && person.mode !== 'rest'; n++) {
+      life.tick((e.simTime += 1 / 30), 1 / 30, 11)
+      if (person.pos.y < 0.018) wet++
+      peak = Math.max(peak, Math.abs(person.pos.z))
+      elapsed += 1 / 30
+    }
+    return {
+      ok,
+      steps: path.length,
+      wet,
+      peak,
+      elapsed,
+      mode: person.mode,
+      bridges: life.stats.bridges - start,
+      ms: performance.now() - t0,
+    }
+  }
+  return [check(false), check(true)]
+}
+async function run() {
+  const browser = await chromium.launch({
+    executablePath: exe,
+    headless: true,
+    args:
+      process.platform === 'win32' && !process.env.BELL_ECO
+        ? ['--use-angle=d3d11', '--force-high-performance-gpu', '--enable-gpu']
+        : [],
+  })
+  const problems = []
+  try {
+    const page = await browser.newPage({
+      acceptDownloads: true,
+      viewport: { width: 1440, height: 855 },
+      offline: true,
+    })
+    page.setDefaultTimeout(22000)
+    page.on('console', (m) => {
+      if (['error', 'warning'].includes(m.type())) problems.push(m.text())
+    })
+    page.on('pageerror', (e) => problems.push(e.stack))
+    page.on('request', (r) => {
+      if (/^https?:/.test(r.url())) problems.push('Unexpected request ' + r.url())
+    })
+    const ready = () => page.waitForFunction(() => window.bell?.art.frame > 3)
+    const action = async (k) => page.locator('[data-act="' + k + '"]').click()
+    const mode = async (k) => page.locator('[data-name="' + k + '"]').click()
+    const press = (k) => page.keyboard.press(k)
+    const state = () => page.evaluate(() => JSON.stringify(window.bell.map))
+    const at = (x, z, y) =>
+      page.evaluate(
+        ([x, z, y]) => {
+          const e = window.bell
+          return e.project({ x, z, y: y ?? Math.max(0, e.field.at(x, z)) })
+        },
+        [x, z, y]
+      )
+    const touch = async (point) => page.mouse.click(point.x, point.y)
+    const drag = async (p, q, n = 14, ms = 0) => {
+      await page.mouse.move(p.x, p.y)
+      await page.mouse.down()
+      if (ms) await page.waitForTimeout(ms)
+      await page.mouse.move(q.x, q.y, { steps: n })
+      await page.mouse.up()
+      await page.waitForTimeout(100)
+    }
+    const settle = () =>
+      page.waitForFunction(() => {
+        const c = bell.cur,
+          a = bell.aim
+        return Math.abs(c.distance - a.distance) < 0.025 && c.target.distanceTo(a.target) < 0.026
+      })
+    const set = async (id, value) =>
+      page.locator('#' + id).evaluate((input, n) => {
+        input.value = n
+        for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true }))
+      }, value)
+    const stats = () =>
+      page.evaluate(() => {
+        const e = bell,
+          g = e.garden
+        return {
+          homes: e.map.buildings.length,
+          residents: e.life.people.length,
+          boats: e.life.boats.length,
+          trees: e.map.trees.length,
+          stairs: g.paths.flatMap((p) => p.stairs).length,
+          bridges: g.paths.flatMap((p) => p.bridges).length,
+          gates: e.life.gates.length,
+          waterfalls: e.field.cascades.length,
+          gl: e.art.renderer.getContext().getError(),
+        }
+      })
+    await page.goto(game)
+    await ready()
+    console.log(
+      'Renderer',
+      await page.evaluate(() => {
+        const gl = bell.art.renderer.getContext(),
+          ext = gl.getExtension('WEBGL_debug_renderer_info')
+        return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'WebGL 2'
+      })
+    )
+    const first = await stats()
+    console.log('Morning', first)
+    assert.equal(first.homes, 10)
+    assert.equal(first.residents, 13)
+    assert.equal(first.boats, 1)
+    assert.ok(first.gates > 0 && first.stairs > 0 && first.bridges > 0)
+    const person = await page.evaluate(() => {
+      const e = bell,
+        p = e.life.people[11].pos
+      return e.project({ x: p.x, z: p.z, y: p.y + 0.54 })
+    })
+    await touch(person)
+    assert.ok(await page.evaluate(() => bell.life.people.some((p) => p.greet > 0)))
+    const observed = await page.evaluate(() => {
+      const e = window.bell
+      const step = (hour, n) => {
+        e.setDay(hour)
+        for (let i = 0; i < n; i++) e.life.tick((e.simTime += 1 / 30), 1 / 30, hour)
+      }
+      step(10, 1350)
+      step(20, 1800)
+      const result = {
+        ...e.life.stats,
+        asleep: e.life.people.filter((p) => p.mode === 'sleep').length,
+        ashore: e.life.boats.every((b) => b.fade < 0.02),
+      }
+      step(9, 60)
+      return result
+    })
+    assert.ok(observed.stairs > 0 && observed.bridges > 0 && observed.arches > 0 && observed.waves > 0)
+    assert.equal(observed.asleep, 13)
+    assert.ok(observed.ashore)
+    console.log('Stroll and nightfall', observed)
+    await action('menu')
+    await action('blank')
+    await settle()
+    await press('1')
+    await mode('cascade')
+    await drag(await at(-0.4, -4.7), await at(-0.2, 1.4))
+    assert.equal((await stats()).waterfalls, 1)
+    await press('Control+z')
+    assert.equal((await stats()).waterfalls, 0)
+    await mode('hill')
+    await drag(await at(-3.06, -3.4), await at(-3.1, -1.22), 9, 390)
+    await mode('water')
+    await set('radius', 2.48)
+    await drag(await at(4.15, -6.42), await at(4.46, 5.58), 26)
+    assert.ok((await stats()).boats > 0)
+    await press('2')
+    await drag(await at(-7.29, -3.81), await at(-7.09, 3.12))
+    await mode('flowers')
+    await drag(await at(0.31, -0.1), await at(1.75, -0.3))
+    assert.ok((await stats()).trees >= 4)
+    await press('3')
+    await drag(await at(-5.29, -3.52), await at(-1.41, -3.51), 22)
+    await mode('tower')
+    const spot = await at(8.217, -1.8)
+    await drag(spot, { x: spot.x + 23, y: spot.y - 49 })
+    await page.waitForTimeout(438)
+    const tower = () => page.evaluate(() => bell.map.buildings[1])
+    const top = () =>
+      page.evaluate(() => {
+        let o = bell.map.buildings[1]
+        return bell.project({ x: o.x, z: o.z, y: bell.garden.sample(o) + o.h * 0.813 })
+      })
+    assert.equal((await stats()).homes, 2)
+    await mode('adjust')
+    await page.locator('.swatch[data-index="3"]').click()
+    const original = await tower()
+    await touch(await top())
+    assert.equal((await tower()).roof, 3)
+    await action('undo')
+    assert.equal((await tower()).roof, original.roof)
+    await press('Control+y')
+    const chosen = await top()
+    await drag(chosen, { x: chosen.x + 46, y: chosen.y - 41 })
+    const updated = await tower()
+    assert.ok(updated.h > original.h && updated.w > original.w && updated.roof === 3)
+    for (const key of ['Alt', 'Shift']) {
+      const a = await top()
+      await page.keyboard.down(key)
+      await drag(a, { x: a.x + 32, y: a.y + 7 })
+      await page.keyboard.up(key)
+    }
+    const rotated = await tower()
+    assert.notEqual(updated.a, rotated.a)
+    assert.notEqual(updated.x, rotated.x)
+    await mode('tea')
+    await touch(await at(-4.885, 2.46))
+    await mode('lamp')
+    await touch(await at(0.07, 1.32))
+    await press('4')
+    await mode('wall')
+    await drag(await at(-6.08, 0.231), await at(0.963, 0.329), 22)
+    await mode('path')
+    await drag(await at(-3.16, -2.511), await at(-2.832, 5.1), 24)
+    await drag(await at(-3.05, 3.6), await at(8.546, 3.36), 23)
+    const made = await stats()
+    console.log('Hand-drawn village', made)
+    assert.ok(made.bridges > 0 && made.gates > 0 && made.stairs > 0)
+    await press('Control+z')
+    assert.ok((await stats()).bridges < made.bridges)
+    await action('redo')
+    await press('5')
+    await set('hours', 17.42)
+    await action('auto')
+    await page.waitForTimeout(334)
+    await action('auto')
+    assert.ok(await page.evaluate(() => bell.map.hour > 17.424))
+    await press('Escape')
+    await press('h')
+    assert.ok(await page.evaluate(() => bell.ui.hidden))
+    await press('h')
+    await press('x')
+    const count = (await stats()).trees
+    await touch(await at(-7.29, -3.81, 2.31))
+    assert.ok((await stats()).trees < count)
+    await action('undo')
+    const saved = await state()
+    await page.reload()
+    await ready()
+    assert.equal(await state(), saved)
+    await action('menu')
+    const download = page.waitForEvent('download')
+    await action('save')
+    const file = await (await download).path()
+    assert.equal(JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf8'))), saved)
+    await action('menu')
+    await action('demo')
+    await action('photo')
+    await page.locator('[data-act="scene"]').nth(1).click()
+    await settle()
+    let photo = page.waitForEvent('download')
+    await action('capture')
+    let png = fs.readFileSync(await (await photo).path())
+    assert.equal(png.readUInt32BE(16), 3840)
+    assert.equal(png.readUInt32BE(20), 2160)
+    await page.waitForFunction(() => !bell.capture)
+    for (let quality of [0, 1, 2, 0]) {
+      const frame = await page.evaluate((q) => {
+        const { ui, art } = bell
+        ui.quality = q
+        ui.onResize(q)
+        return art.frame
+      }, quality)
+      await page.waitForFunction((f) => bell.art.frame > f + 3, frame)
+      assert.equal((await stats()).gl, 0)
+    }
+    await page.evaluate(() => bell.ui.photo())
+    await page.waitForTimeout(800)
+    assert.equal((await stats()).gl, 0)
+    await action('menu')
+    await page.setInputFiles('#loadfile', {
+      name: 'roundtrip.json',
+      mimeType: 'application/json',
+      buffer: fs.readFileSync(file),
+    })
+    await page.waitForFunction(() => bell.map.blank)
+    assert.equal(await state(), saved)
+    const banksResult = await page.evaluate(banks)
+    console.log('Walk to the tea table before and after building a bridge', banksResult)
+    for (let r of banksResult) {
+      assert.equal(r.wet, 0)
+      assert.equal(r.mode, 'rest')
+      assert.ok(r.ok)
+    }
+    assert.ok(
+      banksResult[0].peak > 5 &&
+        banksResult[1].bridges > 0 &&
+        banksResult[1].elapsed < banksResult[0].elapsed
+    )
+    await action('menu')
+    await action('demo')
+    const extra = path.join(project, '溪畔花屋-演示存档.json')
+    if (fs.existsSync(extra)) {
+      await action('menu')
+      await page.setInputFiles('#loadfile', extra)
+      await page.waitForFunction(() => bell.map.blank)
+      const m = await stats()
+      assert.ok(
+        m.waterfalls === 1 && m.homes === 2 && m.gates > 0 && m.bridges > 0 && m.stairs > 0 && m.boats === 1
+      )
+    }
+    assert.equal((await stats()).gl, 0)
+    assert.equal(problems.length, 0, problems.slice(0, 3).join('\n'))
+    console.log('PASS · offline, mouse, brushes, animation, village life, save/load, 4K, WebGL')
+  } finally {
+    if (problems.length) console.error(problems.slice(0, 4))
+    await browser.close()
+  }
+}
+run().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

@@ -1,0 +1,19 @@
+{
+  "name": "bellbrook",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "windows": "node windows.mjs",
+    "postcard": "node tools/postcard.cjs",
+    "check": "tsc --allowJs --checkJs --noEmit --noUnusedLocals --noUnusedParameters --skipLibCheck --moduleResolution bundler --module esnext --target es2023 --lib dom,es2023,dom.iterable src/main.js src/types.d.ts",
+    "test": "npm run check && npm run build && node tests/valley.cjs"
+  },
+  "dependencies": { "three": "0.180.0" },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright-core": "1.66.1",
+    "typescript": "5.9.3"
+  }
+}

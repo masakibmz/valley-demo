@@ -1,0 +1,16 @@
+node_modules/
+.npm/
+.cache/
+coverage/
+playwright-report/
+test-results/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+/work/

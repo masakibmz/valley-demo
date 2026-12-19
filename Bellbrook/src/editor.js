@@ -1,0 +1,1088 @@
+import {
+  T,
+  v,
+  point,
+  clamp,
+  lerp,
+  exp,
+  cos,
+  sin,
+  PI,
+  abs,
+  max,
+  min,
+  rng,
+  dist,
+  at,
+  col,
+  dispose,
+  tween,
+  round,
+} from './math'
+import { demo } from './valley'
+import { World, layers } from './world'
+import { construct, masonry, roofRise } from './houses'
+
+import { cascades } from './garden'
+import { furnish } from './furniture'
+import { Air } from './air'
+import { Music } from './sound'
+export const modes = {
+  land: ['hill', 'water', 'cascade', 'flat'],
+  forest: ['cherry', 'lime', 'maple', 'pine', 'flowers'],
+  build: ['house', 'tower', 'tea', 'bench', 'lamp', 'adjust'],
+  road: ['path', 'wall', 'fence'],
+  time: ['sun'],
+  erase: ['erase'],
+}
+export const tools = Object.keys(modes)
+export const labels = {
+  land: '山水',
+  forest: '林木',
+  build: '营造',
+  road: '小径',
+  time: '日光',
+  erase: '橡皮',
+  hill: '抬山',
+  water: '挖水',
+  cascade: '瀑布',
+  flat: '抚平',
+  cherry: '樱花',
+  lime: '绿荫',
+  maple: '红枫',
+  pine: '云杉',
+  flowers: '花丛',
+  house: '花屋',
+  tower: '圆塔',
+  tea: '茶座',
+  bench: '长椅',
+  lamp: '灯柱',
+  adjust: '改造',
+  path: '小路',
+  wall: '石墙',
+  fence: '篱笆',
+  sun: '昼夜',
+}
+/** @type {[[number,number,number], number, number, number, number][]} */
+export const presets = [
+  [[0, 4.36, 0.42], 43.77, 0.477, 0.329, 9.32],
+  [[-3.77, 1.71, 2.87], 13.27, 0.286, 0.231, 16.31],
+  [[2.72, 2.726, 2.862], 25.339, 0.369, -0.642, 18.36],
+  [[1.16, 2.66, 2.193], 30.71, 0.428, -0.607, 19.586],
+]
+const SAVE = 'bellbrook.v1.valley'
+export function loadSetting(key, fallback) {
+  try {
+    const value = localStorage.getItem('bellbrook.' + key)
+    return value === null ? fallback : JSON.parse(value)
+  } catch {
+    return fallback
+  }
+}
+export function setting(key, value) {
+  try {
+    localStorage.setItem('bellbrook.' + key, JSON.stringify(value))
+    return true
+  } catch {
+    return false
+  }
+}
+export function validate(data) {
+  if (
+    data?.version !== 1 ||
+    !Number.isFinite(data.hour) ||
+    !Number.isSafeInteger(data.next) ||
+    data.next < 1 ||
+    typeof data.blank !== 'boolean'
+  )
+    throw Error('map')
+  const coord = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.z) && abs(p.x) < 40 && abs(p.z) < 40
+  const num = (x, max = 20) => Number.isFinite(x) && x > 0 && x <= max
+  const ids = new Set()
+  for (const l of [...layers, 'brushes']) {
+    const list = data[l]
+    if (!Array.isArray(list) || list.length > 5000) throw Error(l)
+    for (const o of list) {
+      if (!Number.isSafeInteger(o.id) || ids.has(o.id) || o.id >= data.next) throw Error('id')
+      ids.add(o.id)
+      if (l === 'brushes' || l === 'paths') {
+        if (!Array.isArray(o.pts) || o.pts.length < 1 || o.pts.length > 60000 || !o.pts.every(coord))
+          throw Error('line')
+        if (
+          l === 'brushes' &&
+          (!modes.land.includes(o.type) || !num(o.r, 8) || !o.pts.every((p) => num(p.f, 4)))
+        )
+          throw Error('stamp')
+        if (l === 'paths' && !num(o.w, 4)) throw Error('road')
+        if (o.type === 'cascade' && o.pts.length !== 2) throw Error('cascade')
+      } else if (l === 'walls') {
+        if (!coord(o.p) || !coord(o.q) || !num(o.h, 8)) throw Error('wall')
+      } else {
+        if (!coord(o)) throw Error('obj')
+        if (
+          l === 'buildings' &&
+          (!['house', 'tower'].includes(o.type) ||
+            !num(o.w, 12) ||
+            !num(o.d, 12) ||
+            !num(o.h, 14) ||
+            ![0, 1, 2, 3].includes(o.roof))
+        )
+          throw Error('home')
+        if (l === 'trees' && (!modes.forest.includes(o.type) || !num(o.s, 4))) throw Error('tree')
+        if (l === 'props' && !['tea', 'bench', 'lamp'].includes(o.type)) throw Error('prop')
+        if (l !== 'trees' && !Number.isFinite(o.a)) throw Error('angle')
+      }
+    }
+  }
+  return data
+}
+export function saveText(name, content, type = 'application/json') {
+  const blob = content instanceof Blob ? content : new Blob([content], { type })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+}
+export function startupMap() {
+  try {
+    const state = localStorage.getItem(SAVE)
+    if (state) return validate(JSON.parse(state))
+  } catch {}
+  return demo()
+}
+export class Editor {
+  constructor(art, canvas) {
+    this.art = art
+    this.canvas = canvas
+    this.garden = new World(art, startupMap())
+    this.life = this.garden.life
+    this.air = new Air(this.garden)
+    this.audio = new Music(loadSetting('sound', true))
+    this.garden.onArch = (p) => {
+      this.air.burst(p, 0xffce6d, 18, 0.48)
+      this.audio.ping('arch', true)
+    }
+    this.tool = ''
+    this.modes = Object.fromEntries(Object.entries(modes).map(([k, m]) => [k, m[0]]))
+    this.sizes = { land: 1.88, forest: 1.14, road: 1.04 }
+    this.roof = 0
+    this.dye = null
+    this.rotation = 0
+    this.auto = false
+    this.simTime = 0
+    this.past = []
+    this.future = []
+    this.ray = new T.Raycaster()
+    this.pointer = { x: -50, y: -50, in: false }
+    this.keys = new Set()
+    this.random = rng(919)
+    this.moved = false
+    this.capture = false
+    this.lastPreview = -1
+    this.ui = null
+    this.gesture = null
+    this.cur = { target: v() }
+    this.aim = { target: v() }
+    this.snap(0, false, true)
+    this.listen()
+  }
+  get field() {
+    return this.garden.field
+  }
+  get map() {
+    return this.garden.map
+  }
+  get mode() {
+    return this.modes[this.tool] || 'orbit'
+  }
+  get size() {
+    return this.sizes[this.tool] ?? 1
+  }
+  get night() {
+    return this.life.night
+  }
+  // Bound the user's design in the camera basis. The depth term accounts for
+  // parallax so a tower close to the eye keeps its flag inside the frame.
+  frameVillage() {
+    const { aim: a, map, field } = this
+    a.target.set(0, 0.955, 0)
+    a.distance = 32.8
+    a.pitch = 0.62
+    if (
+      !map.buildings.length &&
+      !map.trees.length &&
+      !map.brushes.length &&
+      !map.paths.length &&
+      !map.props.length &&
+      !map.walls.length
+    )
+      return
+    if (map.buildings.length) a.pitch = 0.49
+    const right = v(cos(a.yaw), 0, -sin(a.yaw))
+    const eye = v(sin(a.yaw) * cos(a.pitch), sin(a.pitch), cos(a.yaw) * cos(a.pitch))
+    const up = eye.clone().cross(right)
+    const lens = this.art.u.lens.value
+    const kx = (this.art.camera.aspect * 0.444) / lens,
+      ky = 0.431 / lens,
+      kb = 0.377 / lens
+    let top = -Infinity,
+      base = Infinity,
+      left = Infinity,
+      end = -Infinity,
+      near = -Infinity,
+      far = Infinity
+    const q = v()
+    const include = (x, y, z, r = 0) => {
+      q.set(x, y, z)
+      const dx = q.dot(right),
+        dy = q.dot(up),
+        dz = q.dot(eye)
+      top = max(top, dy + ky * dz + r)
+      base = min(base, dy - kb * dz - r)
+      left = min(left, dx - kx * dz - r)
+      end = max(end, dx + kx * dz + r)
+      near = max(near, dz)
+      far = min(far, dz)
+    }
+    for (const o of map.buildings) {
+      const y = this.garden.sample(o)
+      const summit = y + o.h + roofRise(o)
+      include(o.x, summit + (o.type === 'tower' ? 1.64 : 0.33), o.z, 0.12)
+      for (const s of [-1, 1])
+        for (const t of [-1, 1]) {
+          const p = at(o, s * (o.w * 0.5 + 0.146), t * (o.d * 0.5 + 0.146))
+          include(p.x, y, p.z, 0.12)
+          include(p.x, y + o.h + 0.186, p.z, 0.14)
+          if (o.type === 'house') include(p.x, summit + 0.449, p.z, 0.22)
+        }
+    }
+    for (const o of map.trees) {
+      const y = field.at(o.x, o.z)
+      include(o.x, y, o.z, 0.138)
+      include(
+        o.x,
+        y + o.s * (o.type === 'pine' ? 5.94 : o.type === 'flowers' ? 0.59 : 3.37),
+        o.z,
+        o.s * (o.type === 'flowers' ? 0.524 : 1.156)
+      )
+    }
+    for (const o of map.props) include(o.x, field.at(o.x, o.z) + 0.84, o.z, 1.18)
+    for (const w of map.walls)
+      for (const p of [w.p, w.q]) include(p.x, field.at(p.x, p.z) + w.h * 0.57, p.z, w.h * 0.69)
+    for (const s of [...map.brushes, ...map.paths]) {
+      const n = min(26, s.pts.length)
+      for (let i = 0; i < n; i++) {
+        const p = s.pts[round((i * (s.pts.length - 1)) / max(1, n - 1))]
+        include(p.x, max(0, field.at(p.x, p.z)), p.z, (s.r || s.w) * 0.347)
+      }
+    }
+    const middle = (near + far) * 0.5
+    a.distance = clamp(max((end - left) / (2 * kx), (top - base) / (ky + kb)) - middle, 32.8, 63.7)
+    a.target
+      .copy(right)
+      .multiplyScalar((left + end) * 0.5)
+      .addScaledVector(up, (top * kb + base * ky) / (ky + kb))
+      .addScaledVector(eye, middle)
+    a.target.y = max(0.77, a.target.y)
+  }
+  snap(index = 0, hour = true, instant = false) {
+    const [xyz, d, pitch, yaw, time] = presets[index]
+    const { aim, cur } = this
+    aim.target.set(...xyz)
+    aim.distance = d
+    aim.pitch = pitch
+    aim.yaw = yaw
+    if (this.map.blank && index === 0) this.frameVillage()
+    if (instant) {
+      cur.target.copy(aim.target)
+      cur.distance = aim.distance
+      cur.yaw = yaw
+      cur.pitch = aim.pitch
+      this.view(0)
+    }
+    if (hour) this.setDay(time)
+  }
+  setDay(h) {
+    this.map.hour = clamp(h, 0, 24)
+    this.art.setDay(this.map.hour)
+    this.ui?.showClock()
+  }
+  use(tool = '', mode = null) {
+    if (this.gesture) this.cancel()
+    this.tool = tool
+    if (mode) this.modes[tool] = mode
+    this.dye = null
+    this.art.u.brush.value.z = -1
+    this.ui?.renderTools()
+    this.audio.ping('ui')
+  }
+  save() {
+    try {
+      localStorage.setItem(SAVE, JSON.stringify(this.map))
+      return true
+    } catch {
+      this.ui?.toast('浏览器存储空间不足，请从菜单导出存档')
+      return false
+    }
+  }
+  record(before) {
+    this.past.push(before)
+    if (this.past.length > 56) this.past.shift()
+    this.future.length = 0
+    this.ui?.history()
+    this.save()
+  }
+  restore(side) {
+    this.finishStroke()
+    if (this.gesture) this.cancel()
+    const a = side === 'undo' ? this.past : this.future,
+      b = side === 'undo' ? this.future : this.past
+    if (!a.length) return
+    b.push(JSON.stringify(this.map))
+    const target = JSON.parse(a.pop())
+    this.auto = false
+    this.garden.rebuild(target, true)
+    this.audio.ping('erase')
+    this.ui?.history()
+    this.ui?.showClock()
+    this.save()
+  }
+  replace(map) {
+    this.finishStroke()
+    if (this.gesture) this.cancel()
+    const before = JSON.stringify(this.map)
+    this.garden.rebuild(map, true)
+    this.auto = false
+    this.use('')
+    this.snap(0, false)
+    this.record(before)
+    this.ui?.showClock()
+  }
+  export() {
+    saveText('铃溪谷 · 我的山谷.json', JSON.stringify(this.map, null, 1))
+  }
+  async import(file) {
+    if (!file) return
+    try {
+      if (file.size > 8000000) throw Error('size')
+      const data = validate(JSON.parse(await file.text()))
+      this.replace(data)
+      this.ui?.toast('已载入山谷，可以撤销')
+    } catch {
+      this.ui?.toast('无法读取，请选择从铃溪谷导出的 JSON 存档')
+    }
+  }
+  view(dt) {
+    const { cur: c, aim: a } = this
+    const f = 1 - exp(-dt * 14.8)
+    const lateral = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0)
+    const fore = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0)
+    if (lateral || fore) {
+      let speed = dt * c.distance * 0.358
+      a.target.x += speed * (lateral * cos(c.yaw) - fore * sin(c.yaw))
+      a.target.z -= speed * (lateral * sin(c.yaw) + fore * cos(c.yaw))
+    }
+    if (this.keys.has('KeyQ')) a.yaw -= dt * 1.165
+    if (this.keys.has('KeyE')) a.yaw += dt * 1.165
+    a.target.x = clamp(a.target.x, -20, 20)
+    a.target.z = clamp(a.target.z, -20, 20)
+    if (lateral || fore || this.gesture?.kind === 'pan')
+      a.target.y = clamp(this.field.at(a.target.x, a.target.z) + max(0.629, a.distance * 0.068), 0.724, 10.3)
+    let movement =
+      c.target.distanceTo(a.target) +
+      abs(a.yaw - c.yaw) * 4 +
+      abs(a.pitch - c.pitch) * 4 +
+      abs(a.distance - c.distance)
+    c.target.lerp(a.target, f)
+    c.yaw = lerp(c.yaw, a.yaw, f)
+    c.distance = lerp(c.distance, a.distance, f)
+    c.pitch = lerp(c.pitch, a.pitch, f)
+    this.art.view(c.target, c.distance, c.pitch, c.yaw)
+    return movement > 0.003
+  }
+  project(p) {
+    const q = v(p.x, p.y, p.z).project(this.art.camera)
+    return { x: (q.x + 1) * innerWidth * 0.5, y: (1 - q.y) * innerHeight * 0.5 }
+  }
+  raycast(x, y) {
+    this.ray.setFromCamera({ x: (2 * x) / innerWidth - 1, y: 1 - (2 * y) / innerHeight }, this.art.camera)
+    return this.ray.ray
+  }
+  ground(x, y, plane = null) {
+    const ray = this.raycast(x, y)
+    if (plane !== null && ray.direction.y < -0.001) {
+      const q = ray.at((plane - ray.origin.y) / ray.direction.y, v())
+      if (abs(q.x) > 28.8 || abs(q.z) > 28.8) return null
+      q.y = max(0, this.field.at(q.x, q.z))
+      return q
+    }
+    return this.field.ray(ray)
+  }
+  pick(x, y, types) {
+    this.raycast(x, y)
+    const objects = []
+    for (let pair of this.garden.items.values())
+      if (types.includes(pair.layer) && pair.obj.visible) objects.push(pair.obj)
+    this.garden.root.updateWorldMatrix(true, true)
+    for (let hit of this.ray.intersectObjects(objects, true)) {
+      let m = hit.object
+      while (m && !m.userData.mapId) m = m.parent
+      if (m) return this.garden.items.get(m.userData.mapId)
+    }
+    return null
+  }
+  greet(x, y) {
+    this.raycast(x, y)
+    let target = null,
+      best = Infinity
+    const camera = this.art.camera
+    for (const p of this.life.people) {
+      if (p.visible < 0.5 || !p.body.obj.visible) continue
+      const chest = p.pos.clone()
+      chest.y += 0.54
+      const range = chest.distanceTo(camera.position)
+      const q = this.project(chest),
+        h = Math.max(14, (innerHeight * this.art.u.lens.value * 0.58) / range)
+      const d = Math.hypot((x - q.x) / Math.max(h * 0.584, 12), (y - q.y) / h)
+      if (d < 1 && d + range * 0.004 < best) {
+        best = d + range * 0.004
+        target = p
+      }
+    }
+    if (!target) return
+    const near = this.pick(x, y, ['buildings', 'walls', 'trees'])
+    if (
+      near &&
+      this.ray.intersectObject(near.obj, true)[0]?.distance < camera.position.distanceTo(target.pos) - 0.51
+    )
+      return
+    if (this.life.greet(target)) {
+      this.audio.tone(783.991, 0.096, 0.366, 0, 1.021)
+      this.audio.tone(1046.5, 0.077, 0.517, 0.082, 1.024)
+    }
+  }
+  focus(x, y) {
+    const b = this.pick(x, y, ['buildings', 'trees', 'props']),
+      p = this.ground(x, y)
+    if (b) {
+      const o = b.o
+      this.aim.target.set(o.x, this.garden.sample(o) + (o.h ? o.h * 0.78 : o.s ? 1.676 : 0.91), o.z)
+      this.aim.distance = clamp((o.h || 2.45) * 4.51, 8.81, 24)
+    } else if (p) {
+      this.aim.target.copy(p)
+      this.aim.target.y += 0.724
+      this.aim.distance = clamp(this.aim.distance * 0.54, 6.4, 22)
+    }
+  }
+  listen() {
+    const el = this.canvas
+    window.addEventListener('pointerdown', () => this.audio.open(), { capture: true })
+    el.addEventListener('contextmenu', (e) => e.preventDefault())
+    el.addEventListener('pointerdown', (e) => this.down(e))
+    el.addEventListener('pointermove', (e) => this.move(e))
+    el.addEventListener('pointerup', (e) => this.up(e))
+    el.addEventListener('pointercancel', () => this.cancel())
+    el.addEventListener('pointerleave', () => {
+      this.pointer.in = false
+      this.art.u.brush.value.z = -1
+    })
+    el.addEventListener('dblclick', (e) => {
+      if (['orbit', 'sun'].includes(this.mode) && e.button === 0) this.focus(e.clientX, e.clientY)
+    })
+    el.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault()
+        let d = clamp(e.deltaY * (e.deltaMode === 1 ? 18 : 1), -210, 210)
+        if (this.gesture?.kind === 'build' && ['tower', 'house'].includes(this.gesture.o.type)) {
+          this.gesture.extra += -d * 0.00367
+          this.gesture.dirty = true
+          return
+        }
+        if (e.shiftKey && this.sizes[this.tool]) {
+          this.sizeBy(-Math.sign(d) * 0.133)
+          return
+        }
+        const aim = this.aim,
+          f = clamp(aim.distance * exp(d * 0.00131), 4.56, 64)
+        if (d < 0) {
+          const p = this.ground(e.clientX, e.clientY)
+          if (p) {
+            p.y += min(1.31, f * 0.055)
+            aim.target.lerp(p, clamp(1 - f / aim.distance, 0, 0.321))
+          }
+        }
+        aim.distance = f
+      },
+      { passive: false }
+    )
+    window.addEventListener('keydown', (e) => this.key(e))
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code))
+    window.addEventListener('blur', () => {
+      this.keys.clear()
+      if (this.gesture) this.cancel()
+      this.save()
+    })
+    window.addEventListener('pagehide', () => this.save())
+  }
+  sizeBy(d) {
+    const t = this.tool
+    if (!this.sizes[t]) return
+    this.sizes[t] = clamp(
+      this.size + d,
+      t === 'land' ? 0.81 : 0.63,
+      t === 'land' ? 4.39 : t === 'road' ? 1.86 : 1.81
+    )
+    this.ui?.renderTools()
+  }
+  key(e) {
+    const k = e.code,
+      mod = e.ctrlKey || e.metaKey
+    if (mod && ['KeyZ', 'KeyY'].includes(k)) {
+      e.preventDefault()
+      this.restore(k === 'KeyY' || e.shiftKey ? 'redo' : 'undo')
+      return
+    }
+    if (mod && k === 'KeyS') {
+      e.preventDefault()
+      this.export()
+      return
+    }
+    if (mod || e.altKey) return
+    if (k === 'Escape') {
+      if (this.gesture) this.cancel()
+      else if (!this.ui?.close()) this.use('')
+      return
+    }
+    if (this.ui?.hasModal()) return
+    this.keys.add(k)
+    if (k === 'Space') e.preventDefault()
+    if (e.repeat) return
+    if (k.startsWith('Digit') && Number(e.key) >= 1 && Number(e.key) <= 5) this.use(tools[Number(e.key) - 1])
+    if (k === 'KeyX') this.use('erase')
+    if (k === 'KeyR' && this.tool === 'build') {
+      this.rotation += PI * 0.125
+      if (this.gesture?.kind === 'build') this.gesture.dirty = true
+      this.ui?.toast('朝向 ' + round(((this.rotation * 180) / PI) % 360) + '°')
+    }
+    if (k === 'KeyH') this.ui?.hide()
+    if (k === 'KeyP') this.ui?.photo()
+    if (k === 'KeyF' || k === 'Home') this.snap(0, false)
+    if (k === 'KeyM') this.ui?.sound()
+    if (k === 'BracketLeft') this.sizeBy(-0.164)
+    if (k === 'BracketRight') this.sizeBy(0.164)
+    if (k === 'Tab') {
+      e.preventDefault()
+      this.use('')
+    }
+  }
+  down(e) {
+    if (this.gesture || this.capture || !e.isPrimary) return
+    const x = e.clientX,
+      y = e.clientY
+    this.pointer = { x, y, in: true }
+    const pan = e.button === 1 || this.keys.has('Space') || (e.button === 2 && e.shiftKey)
+    const orbit = e.button === 2 || !this.tool || this.tool === 'time' || this.ui?.hidden
+    this.finishStroke()
+    const kind = pan ? 'pan' : orbit ? 'orbit' : this.tool
+    const g = (this.gesture = {
+      kind,
+      startX: x,
+      startY: y,
+      lastX: x,
+      lastY: y,
+      id: e.pointerId,
+      mode: this.mode,
+      time: this.simTime,
+      dirty: true,
+    })
+    elCapture(this.canvas, e)
+    if (pan || orbit) {
+      this.canvas.style.cursor = pan ? 'grabbing' : 'move'
+      return
+    }
+    const hit = this.ground(x, y)
+    if (!hit) {
+      this.gesture = null
+      return
+    }
+    g.start = hit
+    g.last = hit.clone()
+    g.before = JSON.stringify(this.map)
+    g.size = this.size
+    if (kind === 'land') {
+      g.o = { id: this.map.next++, type: this.mode, r: this.size, pts: [] }
+      g.target = this.field.h.slice()
+      g.active = new Set()
+      g.lastAt = this.simTime
+      if (g.mode === 'cascade') {
+        g.mask = this.field.data.slice()
+        this.waterfall(g, hit)
+      } else this.dab(g, hit, true)
+    } else if (kind === 'forest') {
+      g.items = []
+      this.plant(g, hit)
+    } else if (kind === 'build') {
+      if (this.mode === 'adjust') {
+        const pair = this.pick(x, y, ['buildings'])
+        if (!pair) {
+          this.ui?.toast('按住屋顶，纵向调高度，横向调宽度')
+          this.gesture = null
+          return
+        }
+        g.original = pair.o
+        g.o = { ...pair.o }
+        g.move = e.shiftKey
+        g.angle = e.altKey
+        g.deep = e.ctrlKey
+        g.rotation = this.rotation
+        g.anchor = { x: pair.o.x - hit.x, z: pair.o.z - hit.z }
+        pair.obj.visible = false
+        if (this.dye !== null && !g.move && !g.deep && !g.angle) g.o.roof = this.dye
+      } else {
+        const type = this.mode,
+          tower = type === 'tower'
+        g.o = { id: this.map.next++, type, x: hit.x, z: hit.z, a: this.cur.yaw + this.rotation }
+        if (['house', 'tower'].includes(type))
+          Object.assign(g.o, {
+            w: tower ? 2.12 : 3.33,
+            d: tower ? 2.12 : 2.44,
+            h: tower ? 3.91 : 2.348,
+            roof: this.roof,
+            fancy: tower ? 1 : 2,
+          })
+      }
+      g.extra = 0
+      this.build(g, hit, x, y)
+    } else if (kind === 'road') {
+      this.garden.newArches.clear()
+      const p = point(hit.x, hit.z)
+      g.o =
+        this.mode === 'path'
+          ? { id: this.map.next++, pts: [p], w: this.size }
+          : {
+              id: this.map.next++,
+              p,
+              q: point(hit.x + 0.1, hit.z),
+              h: this.mode === 'wall' ? 1.809 : 0.648,
+              fence: this.mode === 'fence',
+            }
+      g.mask = this.field.data.slice()
+      if (this.mode === 'path') {
+        this.field.trail(hit.x, hit.z, g.size)
+        this.field.tex.needsUpdate = true
+      }
+    } else if (kind === 'erase') {
+      const b = this.pick(x, y, layers) || this.garden.nearest(hit.x, hit.z, 1.051)
+      if (b) {
+        this.map[b.layer] = this.map[b.layer].filter((o) => o.id !== b.o.id)
+        this.garden.rebuild(this.map)
+        this.record(g.before)
+        this.audio.ping('erase')
+        this.air.burst(hit, 0xffc597)
+      } else this.ui?.toast('点选房屋、树木、道路或摆件移除')
+      this.gesture = null
+      return
+    }
+    this.audio.ping(g.mode)
+  }
+  move(e) {
+    const x = e.clientX,
+      y = e.clientY,
+      g = this.gesture
+    this.pointer = { x, y, in: true }
+    if (!g || e.pointerId !== g.id) return
+    const dx = x - g.lastX,
+      dy = y - g.lastY
+    if (g.kind === 'orbit') {
+      this.aim.yaw -= dx * 0.00591
+      this.aim.pitch = clamp(this.aim.pitch + dy * 0.00443, 0.154, 1.426)
+    } else if (g.kind === 'pan') {
+      const { yaw, distance, pitch } = this.cur
+      const ratio = distance / (innerHeight * this.art.u.lens.value)
+      this.aim.target.x -= ratio * (dx * cos(yaw) + (dy * sin(yaw)) / max(0.21, sin(pitch)))
+      this.aim.target.z -= ratio * (-dx * sin(yaw) + (dy * cos(yaw)) / max(0.21, sin(pitch)))
+    } else g.dirty = true
+    g.lastX = x
+    g.lastY = y
+  }
+  waterfall(g, p) {
+    const dir = this.cur.yaw
+    let end = point(p.x, p.z),
+      d = dist(g.start, p)
+    if (d < 0.25) end = at({ x: g.start.x, z: g.start.z, a: dir }, 0, max(2.264, g.size * 1.416))
+    else if (d < 1.158 || d > 14) end = tween(g.start, p, clamp(d, 1.158, 14) / d)
+    end.x = clamp(end.x, -28.96, 28.96)
+    end.z = clamp(end.z, -28.96, 28.96)
+    g.o.pts = [
+      { x: g.start.x, z: g.start.z, f: 1 },
+      { ...end, f: 1 },
+    ]
+    this.field.h.set(g.target)
+    this.field.data.set(g.mask)
+    const c = this.field.spring(g.o)
+    this.field.flush()
+    this.garden.previewClear()
+    this.garden.ghost(cascades(this.art.material, this.field, [c], true))
+    this.garden.updateSurface()
+    this.air.burst(v(end.x, 0.09, end.z), 0xa5eeff, 6, 0.38, true)
+    this.audio.ping('water')
+  }
+  dab(g, p, first = false) {
+    const radius = g.o.r,
+      step = max(0.116, radius * 0.198)
+    const d = dist(g.last, p),
+      now = this.simTime
+    let n = first ? 1 : Math.floor(d / step)
+    const still = n === 0 && g.mode !== 'water' && now - g.lastAt > 0.107
+    if (still) n = 1
+    const actual = this.field.h
+    this.field.h = g.target
+    let origin = g.last.clone()
+    for (let i = 1; i <= n; i++) {
+      const pos = first || still ? p : origin.clone().lerp(p, clamp((i * step) / d))
+      const f = g.mode === 'water' ? 1 : g.mode === 'flat' ? 0.684 : first ? 0.827 : still ? 0.205 : 0.368
+      const dab = { x: pos.x, z: pos.z, f }
+      g.o.pts.push(dab)
+      this.field.dab(pos.x, pos.z, radius, g.mode, f)
+      this.field.mark(pos.x, pos.z, radius, (j) => g.active.add(j))
+      g.last.copy(pos)
+      g.lastAt = now
+      this.audio.ping(g.mode)
+      if (i === n)
+        this.air.burst(
+          pos,
+          g.mode === 'water' ? 0xa5eeff : 0xcfe878,
+          first ? 19 : 6,
+          radius * 0.61,
+          g.mode === 'water'
+        )
+    }
+    this.field.h = actual
+  }
+  terrainTick(g, dt) {
+    if (!g.active.size) return
+    let gain = 1 - exp(-dt * 18.43)
+    for (let i of g.active) {
+      const height = lerp(this.field.h[i], g.target[i], gain)
+      this.field.h[i] = height
+      let h = round((height + 4) * 3200)
+      this.field.data[4 * i] = h >> 8
+      this.field.data[4 * i + 1] = h & 255
+      if (abs(height - g.target[i]) < 0.004) g.active.delete(i)
+    }
+    this.field.tex.needsUpdate = true
+    this.garden.updateSurface()
+  }
+  plant(g, p) {
+    const r = this.random,
+      small = g.mode === 'flowers',
+      s = g.size * r(0.784, 1.108)
+    const o = { id: this.map.next, type: g.mode, x: p.x, z: p.z, s }
+    const occupied = this.map.trees.some((q) => dist(q, o) < (small ? 0.353 : 1.124) * s)
+    if (
+      occupied ||
+      this.field.at(o.x, o.z) < 0.078 ||
+      this.field.data[this.field.index(o.x, o.z) * 4 + 2] > 106
+    )
+      return
+    if (this.garden.nearest(p.x, p.z, 0.28, ['buildings', 'props'])) return
+    this.map.next++
+    this.map.trees.push(o)
+    g.items.push(o)
+    this.garden.refreshItem(o, 'trees', null, 1)
+    this.air.burst(p, small ? 0xffd17e : g.mode === 'cherry' ? 0xffb8ca : 0xb7e881, 14, 0.58 * g.size)
+    this.audio.ping(g.mode)
+  }
+  supportPreview(g) {
+    const obj = g.preview,
+      o = g.o
+    if (!o.w) return
+    const cache = obj.userData.onGround
+    if (cache && dist(cache, o) < 0.192 && abs(cache.a - o.a) < 0.083) return
+    if (cache?.model) dispose(cache.model)
+    const [w, , d] = obj.userData.form
+    const model = masonry(this.art.material, { ...o, w, d }, this.field, obj.position.y)
+    if (model) obj.add(model)
+    obj.userData.onGround = { x: o.x, z: o.z, a: o.a, model }
+  }
+  build(g, p, x, y) {
+    const o = g.o,
+      d = dist(g.start, p),
+      drag = Math.hypot(x - g.startX, y - g.startY) > 7
+    const house = o.type === 'house',
+      tower = o.type === 'tower'
+    const rotation = this.cur.yaw + this.rotation
+    if (g.original) {
+      const orig = g.original
+      if (!drag && g.extra === 0) {
+        Object.assign(o, { x: orig.x, z: orig.z, h: orig.h, w: orig.w, d: orig.d, a: orig.a })
+      } else if (g.move) {
+        o.x = clamp(p.x + g.anchor.x, -28.7, 28.7)
+        o.z = clamp(p.z + g.anchor.z, -28.7, 28.7)
+      } else if (g.angle) o.a = orig.a + (x - g.startX) * 0.014
+      else if (g.deep && !tower) o.d = clamp(orig.d + (g.startY - y) * 0.013, 1.84, 4.762)
+      else {
+        o.h = clamp(orig.h + (g.startY - y) * 0.0168 + g.extra, tower ? 2.11 : 1.93, 9.9)
+        o.w = clamp(orig.w + (x - g.startX) * 0.017, tower ? 1.31 : 2.076, tower ? 4.666 : 8.999)
+        o.d = tower ? o.w : clamp(orig.d + (o.w - orig.w) * 0.307, 1.84, 4.762)
+      }
+      if (!g.angle) o.a = orig.a + this.rotation - g.rotation
+    } else if (house) {
+      o.x = g.start.x
+      o.z = g.start.z
+      o.a = rotation
+      o.w = 3.33
+      o.h = clamp(2.359 + g.extra, 1.93, 9.467)
+      if (drag) {
+        o.x = (g.start.x + p.x) * 0.5
+        o.z = (g.start.z + p.z) * 0.5
+        o.w = clamp(d, 2.084, 8.99)
+        o.d = clamp(o.w * 0.604 + 0.344, 1.961, 4.725)
+        o.a = -Math.atan2(p.z - g.start.z, p.x - g.start.x) + this.rotation
+        if (cos(o.a - this.cur.yaw) < 0) o.a += PI
+        o.h = clamp(2.31 + max(0, o.w - 3.433) * 0.309 + g.extra, 1.93, 9.9)
+      }
+    } else if (tower) {
+      o.w = o.d = clamp(2.12 + (x - g.startX) * 0.0098, 1.309, 4.662)
+      o.h = clamp(3.91 + (g.startY - y) * 0.018 + g.extra, 2.116, 9.967)
+      o.a = rotation
+    } else {
+      o.a = drag ? Math.atan2(p.x - g.start.x, p.z - g.start.z) + this.rotation : rotation
+    }
+    if (g.preview) {
+      const old = g.preview.userData.form
+      const same =
+        abs((o.w || 1) - old[0]) < 0.244 &&
+        abs((o.h || 1) - old[1]) < 0.144 &&
+        abs((o.d || 1) - old[2]) < 0.173
+      if (same) {
+        g.preview.scale.set((o.w || 1) / old[0], (o.h || 1) / old[1], (o.d || 1) / old[2])
+        g.preview.position.set(o.x, this.garden.sample(o), o.z)
+        g.preview.rotation.y = o.a
+        this.supportPreview(g)
+        this.art.dirty = true
+        return
+      }
+    }
+    this.garden.previewClear()
+    const m = (g.preview = this.garden.ghost(
+      house || tower ? construct(this.art.material, o) : furnish(this.art.material, o)
+    ))
+    m.userData.form = [o.w || 1, o.h || 1, o.d || 1]
+    m.position.set(o.x, this.garden.sample(o), o.z)
+    m.rotation.y = o.a
+    this.supportPreview(g)
+    this.audio.ping(g.mode)
+  }
+  process(g, finish = false) {
+    if (!g || !g.start) return
+    const { x, y } = this.pointer
+    const p = this.ground(x, y, g.kind === 'land' ? g.start.y : null) || g.last
+    if (g.kind === 'land') {
+      if (g.mode === 'cascade') {
+        if (g.dirty || finish) this.waterfall(g, p)
+      } else this.dab(g, p)
+    } else if (g.kind === 'forest') {
+      const gap = (g.mode === 'flowers' ? 0.636 : 1.584) * g.size
+      const n = Math.floor(dist(g.last, p) / gap)
+      const prev = g.last.clone(),
+        d = dist(prev, p)
+      for (let i = 1; i <= n; i++) {
+        const q = prev.clone().lerp(p, (i * gap) / d)
+        g.last.copy(q)
+        q.x += this.random(-0.238, 0.238)
+        q.z += this.random(-0.236, 0.236)
+        q.y = this.field.at(q.x, q.z)
+        this.plant(g, q)
+      }
+    } else if (g.kind === 'build') this.build(g, p, x, y)
+    else if (g.kind === 'road') {
+      let d = dist(p, g.last)
+      if (g.mode === 'path') {
+        if (d > 0.234 || (finish && d > 0.021)) {
+          g.o.pts.push(point(p.x, p.z))
+          g.last.copy(p)
+          if (!finish) {
+            this.field.data.set(g.mask)
+            this.garden.previewRoad(g.o)
+          }
+        }
+      } else if (d > 0.082 || finish) {
+        g.o.q = point(p.x, p.z)
+        g.last.copy(p)
+        if (!finish) {
+          this.garden.previewClear()
+          this.garden.ghost(this.garden.drawWall(g.o, this.garden.paths, true))
+        }
+      }
+      if (d > 0.193) {
+        this.audio.ping(g.mode)
+        this.air.burst(p, 0xf6d193, 4, 0.218)
+      }
+    }
+    g.dirty = false
+  }
+  up(e) {
+    const g = this.gesture
+    if (!g || e.pointerId !== g.id) return
+    this.pointer = { x: e.clientX, y: e.clientY, in: true }
+    this.canvas.style.cursor = ''
+    if (!g.start) {
+      if (
+        g.kind === 'orbit' &&
+        e.button === 0 &&
+        Math.hypot(e.clientX - g.startX, e.clientY - g.startY) < 5.5
+      )
+        this.greet(e.clientX, e.clientY)
+      this.gesture = null
+      return
+    }
+    this.process(g, true)
+    this.gesture = null
+    this.garden.previewClear()
+    let pointer = this.ground(e.clientX, e.clientY) || g.start
+    if (g.kind === 'land') {
+      this.map.brushes.push(g.o)
+      if (g.mode !== 'cascade' && g.active.size) {
+        this.settle = {
+          start: this.simTime,
+          from: new Map(Array.from(g.active, (i) => [i, this.field.h[i]])),
+        }
+      }
+    }
+    if (g.kind === 'forest' && !g.items.length) {
+      this.ui?.toast('试试没有树木和道路的草地')
+      return
+    }
+    if (g.kind === 'road') {
+      if (g.mode === 'path') {
+        if (g.o.pts.length === 1) {
+          const p = g.o.pts[0]
+          g.o.pts.push(point(p.x + 0.16, p.z))
+        }
+        this.map.paths.push(g.o)
+      } else {
+        if (dist(g.o.p, g.o.q) < 0.435) {
+          g.o.p = at({ ...g.start, a: this.cur.yaw }, -1.49, 0)
+          g.o.q = at({ ...g.start, a: this.cur.yaw }, 1.49, 0)
+        }
+        this.map.walls.push(g.o)
+      }
+    }
+    if (g.kind === 'build') {
+      if (g.original) {
+        const i = this.map.buildings.indexOf(g.original)
+        const same = ['x', 'z', 'h', 'w', 'd', 'a'].every((k) => g.original[k] === g.o[k])
+        if (same && g.original.roof === g.o.roof) {
+          this.garden.items.get(g.o.id).obj.visible = true
+          this.art.dirty = true
+          return
+        }
+        this.map.buildings[i] = g.o
+        if (same) {
+          this.garden.retile(g.o)
+          this.air.burst(v(g.o.x, this.garden.sample(g.o) + g.o.h + 0.75, g.o.z), 0xffe7aa, 25, g.o.w * 0.5)
+          this.record(g.before)
+          this.audio.ping('arch', true)
+          return
+        }
+        this.garden.drop(g.o.id)
+      } else this.map[g.o.w ? 'buildings' : 'props'].push(g.o)
+      pointer = v(g.o.x, this.garden.sample(g.o), g.o.z)
+      if (g.o.h) pointer.y += g.o.h
+      this.air.burst(pointer, 0xffce6e, 29, g.o.w ? g.o.w * 0.51 : 0.52)
+    }
+    const change = g.o || g.items?.at(-1)
+    let quick = this.simTime - g.time < 0.049 && !g.original
+    this.garden.rebuild(this.map, false, change, quick ? 1 : 2, !!g.original)
+    if (this.settle) this.settle.to = this.field.h.slice()
+    this.record(g.before)
+    this.audio.ping(g.mode, true)
+    this.air.burst(pointer, g.mode === 'water' ? 0x89d6f8 : 0xffe7ac, 11, 0.41)
+  }
+  cancel() {
+    const g = this.gesture
+    this.gesture = null
+    this.canvas.style.cursor = ''
+    this.garden.previewClear()
+    if (g?.before) this.garden.rebuild(JSON.parse(g.before))
+  }
+  preview() {
+    const { art, pointer: p, gesture: g } = this
+    const brush = art.u.brush.value
+    if (!this.tool || this.tool === 'time' || this.ui?.hidden || !p.in || (g && !g.start) || this.capture) {
+      brush.z = -1
+      return
+    }
+    const q = this.ground(p.x, p.y, g?.kind === 'land' ? g.start.y : null)
+    if (!q) {
+      brush.z = -1
+      return
+    }
+    let size = this.size
+    if (this.tool === 'forest') size *= this.mode === 'flowers' ? 0.665 : 0.914
+    if (this.tool === 'road') size = this.mode === 'path' ? size * 0.526 : 0.248
+    if (this.tool === 'build')
+      size = g?.preview || ['house', 'tower', 'adjust'].includes(this.mode) ? -0.1 : 0.48
+    if (this.tool === 'erase') size = 0.648
+    brush.set(q.x, q.z, size)
+    art.u.brushLife.value = 0.974 + 0.024 * sin(this.simTime * 6.54)
+    art.u.brushHue.value = col(
+      ['water', 'cascade'].includes(this.mode) ? 0xacffff : this.mode === 'erase' ? 0xff9471 : 0xfff8d9
+    )
+  }
+  finishStroke() {
+    if (this.settle?.to) {
+      this.field.h.set(this.settle.to)
+      this.field.flush()
+      this.garden.updateSurface()
+    }
+    this.settle = null
+  }
+  tick(dt) {
+    this.simTime += dt
+    const spring = this.settle
+    if (spring?.to) {
+      let q = (this.simTime - spring.start) / 0.254
+      if (q >= 1) this.finishStroke()
+      else {
+        const f = 1 - exp(-q * 5.3) * cos(q * 6.17)
+        for (const [i, y] of spring.from) this.field.h[i] = lerp(y, spring.to[i], f)
+        this.field.flush()
+        this.garden.updateSurface()
+      }
+    }
+    if (this.auto) this.setDay((this.map.hour + dt * 0.093) % 24)
+    const movement = this.view(dt)
+    const g = this.gesture
+    if (g?.start && (g.dirty || g.kind === 'land')) {
+      if (g.kind !== 'road' || this.simTime - this.lastPreview > 0.029) {
+        this.process(g)
+        this.lastPreview = this.simTime
+      }
+    }
+    if (g?.kind === 'land') this.terrainTick(g, dt)
+    if (g?.kind === 'build' && g.preview && !g.original) {
+      const age = this.simTime - g.time
+      const f = age < 0.249 ? 1 - exp(-21 * age) * cos(17 * age) : 1
+      const [w, h, d] = g.preview.userData.form
+      g.preview.scale.set((g.o.w || 1) / w, (max(0.005, f) * (g.o.h || 1)) / h, (g.o.d || 1) / d)
+      if (age < 0.26) this.art.dirty = true
+    }
+    this.preview()
+    this.ui?.handles.update()
+    this.garden.tick(this.simTime, dt)
+    this.air.tick(this.simTime, dt)
+    this.audio.tick(dt, this.map.hour, this.cur.target, this.garden.falls)
+    this.art.render(this.simTime, movement)
+  }
+}
+function elCapture(canvas, e) {
+  try {
+    canvas.setPointerCapture(e.pointerId)
+  } catch {}
+}

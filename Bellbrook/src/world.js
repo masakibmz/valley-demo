@@ -1,0 +1,350 @@
+import { T, v, sin, abs, exp, spring, dist, at, local, min, max, clamp, dispose } from './math'
+import { Field } from './valley'
+import { construct, baseHeight, door, masonry } from './houses'
+import { treeMesh, grassLand, woodland, placeWoods, peaks, banks, borders, cascades } from './garden'
+import { trail, roadMesh, wallMesh, pathMask, wallFrame } from './roads'
+import { furnish } from './furniture'
+import { Village } from './life'
+export const layers = ['buildings', 'trees', 'walls', 'props', 'paths']
+export class World {
+  constructor(art, map) {
+    const { scene, material } = art
+    const field = (this.field = art.field = new Field(scene, material))
+    art.u.field.value = field.tex
+    this.art = art
+    this.scene = scene
+    this.mat = material
+    this.back = peaks(scene, material)
+    this.lawn = grassLand(scene, material)
+    this.life = new Village(art)
+    this.time = 0
+    this.root = new T.Group()
+    scene.add(this.root)
+    this.items = new Map()
+    this.growing = []
+    this.springs = []
+    this.ghosts = []
+    this.newArches = new Map()
+    this.onArch = null
+    art.onQuality = (detail) => this.quality(detail)
+    this.rebuild(map, true)
+  }
+  quality(detail) {
+    const low = detail === 0
+    for (let m of this.lawn.children) {
+      m.visible = !low || !m.userData.far
+      m.geometry.setDrawRange(0, Math.floor((m.geometry.index.count * (low ? 0.491 : 1)) / 3) * 3)
+    }
+    for (let m of this.woods.children) {
+      const count = m.userData.plants.length
+      m.count = low ? Math.ceil(count * (m.userData.far ? 0.239 : 0.719)) : count
+    }
+  }
+  sample(o) {
+    if (o.type === 'house' || o.type === 'tower') return baseHeight(o, this.field)
+    return this.field.at(o.x, o.z)
+  }
+  drop(id) {
+    let pair = this.items.get(id)
+    if (pair) {
+      dispose(pair.obj)
+      this.items.delete(id)
+    }
+  }
+  refreshItem(o, layer, model = null, grow = 0) {
+    let key = JSON.stringify(o)
+    let pair = this.items.get(o.id)
+    if (pair && (pair.key !== key || model)) {
+      this.drop(o.id)
+      pair = null
+    }
+    if (!pair) {
+      const g =
+        model ||
+        (layer === 'buildings'
+          ? construct(this.mat, o)
+          : layer === 'props'
+            ? furnish(this.mat, o)
+            : treeMesh(this.mat, o))
+      this.root.add(g)
+      g.userData.mapId = o.id
+      pair = { obj: g, layer, key, o, scale: g.scale.clone() }
+      this.items.set(o.id, pair)
+      if (grow) this.animate(pair, grow)
+    }
+    pair.o = o
+    let m = pair.obj
+    if (layer !== 'paths' && layer !== 'walls') {
+      const y = this.sample(o)
+      m.position.set(o.x, y, o.z)
+      if (layer !== 'trees') m.rotation.y = o.a
+      m.visible = layer === 'buildings' || y > 0.034
+      if (layer === 'trees' && this.field.data[this.field.index(o.x, o.z) * 4 + 2] > 92) m.visible = false
+    }
+    return pair
+  }
+  // Encode local delays once. The same geometry then settles on the GPU without rebuilding a new house each frame.
+  retile(o) {
+    const pair = this.refreshItem(o, 'buildings')
+    const support = masonry(this.mat, o, this.field, pair.obj.position.y)
+    if (support) pair.obj.add(support)
+    this.decorate(pair, true)
+    this.art.dirty = true
+  }
+  decorate(pair, tilesOnly = false) {
+    const { obj, o, layer } = pair
+    if (layer === 'trees' || layer === 'props') return
+    const time = this.time + 0.032
+    const road = layer === 'paths' || layer === 'walls'
+    obj.traverse((m) => {
+      if (!m.isMesh) return
+      const g = m.geometry,
+        info = g.attributes.info,
+        pos = g.attributes.position
+      for (let j = 0; j < info.count; j++) {
+        const k = info.getX(j)
+        if (!tilesOnly && info.getZ(j) <= -1 && (k === 4 || k === 9 || k === 17)) {
+          info.setZ(j, time + 0.201 + 0.527 * (-info.getZ(j) - 1))
+        } else if (k === 2 && layer === 'buildings') {
+          info.setY(j, 0.152)
+          info.setZ(j, time + 0.08 + 0.249 * clamp((pos.getY(j) - o.h) / max(1, o.d * 0.79)))
+        } else if (road && k === 1 && info.getY(j) < 0.2) {
+          info.setY(j, 0.091)
+          info.setZ(j, time + (0.203 * j) / info.count)
+        }
+      }
+      info.needsUpdate = true
+    })
+  }
+  animate(pair, mode = 1) {
+    const { obj, layer } = pair
+    const duration = layer === 'buildings' ? 0.69 : layer === 'trees' ? 0.694 : 0.47
+    this.growing.push({ pair, start: this.time, duration, mode })
+    if (mode === 1) obj.scale.setScalar(0.001)
+  }
+  fillLights() {
+    const lights = this.art.u.lights.value
+    let i = 0
+    for (const k of lights) k.set(400, 0, 0)
+    const add = (p, h) => {
+      if (i < lights.length) lights[i++].set(p.x, h, p.z)
+    }
+    for (const o of this.map.props) if (o.type === 'lamp') add(o, this.sample(o) + 1.414)
+    for (const o of this.map.buildings) {
+      const p = door(o)
+      add(p, this.sample(o) + 0.87)
+    }
+    for (const p of this.paths)
+      for (const span of p.bridges) {
+        for (let idx of [span.start, span.end]) add(p.nodes[idx], p.nodes[idx].y + 0.57)
+      }
+  }
+  drawWall(w, paths, animate) {
+    if (!animate || w.fence) return wallMesh(this.mat, w, paths, this.field)
+    const old = this.items.get(w.id)?.obj.userData.gates || []
+    return wallMesh(this.mat, w, paths, this.field, (h, f) => {
+      if (old.some((q) => abs(q.x - h.x) < 0.39)) return 0
+      const p = at(f, h.x, 0)
+      let group = this.newArches.get(w.id)
+      if (!group) {
+        group = []
+        this.newArches.set(w.id, group)
+      }
+      const previous = group.find((a) => dist(a, p) < 0.614)
+      if (previous) return previous.time
+      const birth = this.time + 0.015
+      group.push({ ...p, time: birth })
+      this.onArch?.(v(p.x, h.spring + h.rise, p.z))
+      return birth
+    })
+  }
+  rebuild(map, reset = false, change = null, mode = 1, remodel = false) {
+    const field = this.field,
+      oldBlank = this.map?.blank
+    this.map = map
+    if (reset) {
+      for (let id of this.items.keys()) this.drop(id)
+      this.growing = []
+    }
+    const live = new Set(layers.flatMap((k) => map[k].map((o) => o.id)))
+    for (let id of this.items.keys()) if (!live.has(id)) this.drop(id)
+    field.from(map)
+    this.paths = map.paths.map((p) => trail(p, field, map.buildings))
+    this.stacks = this.paths.map((p) => p.nodes)
+    this.smokes = []
+    for (const p of this.paths) pathMask(p, field)
+    for (const o of map.buildings) {
+      const pair = this.refreshItem(o, 'buildings', null, change?.id === o.id ? mode : 0)
+      const pos = pair.obj.position
+      if (reset || !change || change.id === o.id || change.r) {
+        const old = pair.obj.children.find((k) => k.userData.foundation)
+        if (old) dispose(old)
+        const support = masonry(this.mat, o, field, pos.y)
+        if (support) pair.obj.add(support)
+      }
+      field.shadow(o.x, o.z, max(o.w, o.d) * 0.815, 0.985)
+      for (const smoke of pair.obj.userData.smokes) {
+        const p = at(o, smoke.x, smoke.z)
+        this.smokes.push(v(p.x, smoke.y + pos.y, p.z))
+      }
+    }
+    for (const o of map.trees) {
+      const pair = this.refreshItem(o, 'trees', null, change?.id === o.id ? mode : 0)
+      if (pair.obj.visible) field.shadow(o.x, o.z, o.type === 'flowers' ? 0.867 : o.s * 1.787, 0.887)
+    }
+    for (const o of map.props) {
+      this.refreshItem(o, 'props', null, change?.id === o.id ? mode : 0)
+      field.shadow(o.x, o.z, o.type === 'lamp' ? 0.38 : o.type === 'tea' ? 1.37 : 0.98, 0.849)
+    }
+    for (const w of map.walls) {
+      let f = wallFrame(w)
+      for (let x = -f.w / 2; x <= f.w * 0.5; x += 0.29) {
+        const pos = at(f, x, 0)
+        field.shadow(pos.x, pos.z, w.fence ? 0.164 : 0.59, 0.526)
+      }
+    }
+    const changedGround =
+      !change || (change.pts && !change.w) || change.type === 'tower' || change.type === 'house'
+    if (changedGround || change?.pts || change?.p || reset) {
+      for (let i = 0; i < this.paths.length; i++) {
+        const p = this.paths[i]
+        if (!changedGround && change?.id !== p.id && this.items.has(p.id)) continue
+        this.refreshItem(map.paths[i], 'paths', roadMesh(this.mat, p))
+      }
+      for (const w of map.walls) {
+        this.refreshItem(
+          w,
+          'walls',
+          this.drawWall(w, this.paths, (change?.w && change?.pts) || change?.id === w.id),
+          change?.id === w.id ? 2 : 0
+        )
+      }
+    }
+    if (!this.woods || map.blank !== oldBlank || reset) {
+      if (this.woods) dispose(this.woods)
+      this.woods = woodland(this.scene, this.mat, field, map.blank)
+    } else placeWoods(this.woods, field)
+    field.flush()
+    if (this.bank) dispose(this.bank)
+    this.bank = banks(this.mat, field, map)
+    this.scene.add(this.bank)
+    if (this.border) dispose(this.border)
+    this.border = borders(this.mat, field, map)
+    this.scene.add(this.border)
+    this.border.userData.cheapMirror = true
+    this.art.detailDirty = true
+    this.falls = this.bank.userData.falls
+    if (this.jets) dispose(this.jets)
+    this.jets = cascades(this.mat, field, field.cascades)
+    if (this.jets) {
+      this.scene.add(this.jets)
+      this.falls.push(...this.jets.userData.falls)
+    }
+    if (change && this.items.has(change.id)) this.decorate(this.items.get(change.id))
+    this.fillLights()
+    this.life.refresh(map, this.paths, field, reset, remodel ? null : change)
+    this.art.dirty = true
+    this.art.setDay(map.hour)
+  }
+  updateSurface() {
+    for (const pair of this.items.values()) {
+      const { obj, layer, o } = pair
+      if (layer !== 'walls' && layer !== 'paths') {
+        const y = this.sample(o)
+        obj.position.y = y
+        obj.visible =
+          layer === 'buildings' ||
+          (y > 0.034 && (layer !== 'trees' || this.field.data[this.field.index(o.x, o.z) * 4 + 2] <= 92))
+      }
+    }
+    this.art.dirty = true
+  }
+  previewClear() {
+    for (let g of this.ghosts) dispose(g)
+    this.ghosts = []
+    for (let w of this.map.walls) {
+      const mesh = this.items.get(w.id)?.obj
+      if (mesh) mesh.visible = true
+    }
+  }
+  ghost(mesh) {
+    this.scene.add(mesh)
+    this.ghosts.push(mesh)
+    this.art.dirty = true
+    return mesh
+  }
+  previewRoad(desc) {
+    this.previewClear()
+    const p = trail(desc, this.field, this.map.buildings)
+    pathMask(p, this.field)
+    this.field.tex.needsUpdate = true
+    this.ghost(roadMesh(this.mat, p))
+    const paths = [...this.paths, p]
+    for (const w of this.map.walls) {
+      this.items.get(w.id).obj.visible = false
+      this.ghost(this.drawWall(w, paths, true))
+    }
+  }
+  nearest(x, z, range = 1.68, types = layers) {
+    let best = range,
+      result = null
+    for (const layer of types)
+      for (const o of this.map[layer]) {
+        let d
+        if (layer === 'paths') {
+          d = Infinity
+          for (const q of this.paths.find((p) => p.id === o.id)?.nodes || []) d = min(d, hypotXZ(q, x, z))
+        } else if (layer === 'walls') {
+          const a = wallFrame(o),
+            q = local(a, x, z)
+          d = Math.hypot(max(0, abs(q.x) - a.w / 2), q.z)
+        } else if (layer === 'buildings') {
+          const p = local(o, x, z)
+          d = Math.hypot(max(0, abs(p.x) - o.w / 2), max(0, abs(p.z) - o.d / 2)) + 0.09
+        } else d = hypotXZ(o, x, z)
+        if (d < best) {
+          best = d
+          result = { o, layer, d }
+        }
+      }
+    return result
+  }
+  tick(t, dt) {
+    this.time = t
+    this.growing = this.growing.filter((e) => {
+      const {
+        pair: { obj, scale, layer, o },
+        start,
+        duration,
+        mode,
+      } = e
+      if (!obj.parent) return false
+      let k = clamp((t - start) / duration)
+      const y = spring(k),
+        f = mode === 2 ? 1 + 0.093 * sin(k * 9.5) * exp(-k * 3.91) : y
+      if (layer === 'buildings' && mode === 1) {
+        obj.scale.copy(scale)
+        for (let part of obj.children) {
+          const stage = part.userData.stage
+          if (stage === 0) part.scale.set(1, spring(clamp(k * 1.64)), 1)
+          else if (stage === 1) {
+            let dy = spring(clamp((k - 0.231) * 1.307))
+            part.scale.set(0.931 + 0.069 * dy, max(0.001, dy), 0.931 + 0.069 * dy)
+            part.position.y = o.h * (spring(clamp(k * 1.64)) - dy)
+          } else part.scale.setScalar(spring(clamp((k - 0.385) * 1.63)))
+        }
+      } else {
+        obj.scale.copy(scale)
+        if (layer === 'trees' || layer === 'props') obj.scale.multiplyScalar(f)
+        else obj.scale.y *= f
+      }
+      if (k >= 1) obj.scale.copy(scale)
+      this.art.dirty = true
+      return k < 1
+    })
+    this.life.tick(t, dt, this.map.hour)
+  }
+}
+function hypotXZ(p, x, z) {
+  return Math.hypot(x - p.x, z - p.z)
+}
