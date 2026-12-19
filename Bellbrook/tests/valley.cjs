@@ -514,6 +514,97 @@ async function run() {
       joinDetails,
       opened
     )
+    await blankScene({ buildings: [{ ...home, x: -0.86, z: -0.432, h: 2.65 }] })
+    await press('1')
+    await mode('terrace')
+    await stroke([
+      [-4, -1.4],
+      [-2.44, -1.09],
+      [-1.49, -0.71],
+    ])
+    await page.waitForFunction(() => !bell.settle)
+    const table = await page.evaluate(() => ({
+      a: bell.field.at(-4, -1.4),
+      b: bell.field.at(-1.5, -0.71),
+      supports: bell.garden.items.get(11).obj.children.filter((c) => c.userData.foundation).length,
+    }))
+    assert.ok(
+      table.a > 1.5 && Math.abs(table.a - table.b) < 0.035 && table.supports === 1,
+      JSON.stringify(table)
+    )
+    await mode('plaza')
+    await stroke([
+      [-3, 2.6],
+      [-1.76, 3.1],
+      [1.44, 2.58],
+    ])
+    await press('2')
+    await mode('meadow')
+    await stroke([
+      [3.55, -3],
+      [4.38, -1.25],
+      [5.16, 1.34],
+    ])
+    await mode('shore')
+    await stroke([
+      [4.66, 3.17],
+      [6.2, 3.61],
+    ])
+    const eco = await page.evaluate(() => {
+      const { field: f, art, garden: g } = bell
+      return {
+        stone: f.cover[f.index(-1.76, 3.1) * 4],
+        ...g.patches.userData,
+        last: art.u.touchTime.value,
+        wind: art.u.breeze.value.z,
+      }
+    })
+    assert.ok(
+      eco.stone > 100 && eco.plants > 4 && eco.pebbles > 4 && eco.reeds > 0 && eco.last > 0 && eco.wind > 0,
+      JSON.stringify(eco)
+    )
+    const gardenSave = await state()
+    await page.reload()
+    await ready()
+    assert.equal(await state(), gardenSave)
+    assert.equal(await page.evaluate(() => bell.garden.patches.userData.plants), eco.plants)
+    await blankScene({ buildings: [{ ...home, x: 0, z: -0.47, h: 2.47 }] })
+    await press('3')
+    await mode('adjust')
+    const mid = await at(0, -0.47, 2.89)
+    await page.mouse.move(mid.x, mid.y)
+    await page.waitForFunction(() => bell.ui.handles.grips.length > 4)
+    const gripTest = async (kind, delta = 26) => {
+      const handle = await page.evaluate((k) => bell.ui.handles.grips.find((g) => g.kind === k), kind)
+      assert.ok(handle, 'missing handle ' + kind)
+      const { x, y, dx, dy } = handle
+      const target =
+        kind === 'rotate'
+          ? { x: x - 22, y: y + 39 }
+          : kind === 'move'
+            ? { x: x + 32, y: y - 9 }
+            : { x: x + dx * delta, y: y + dy * delta }
+      await drag({ x, y }, target, 9)
+      return page.evaluate(() => bell.map.buildings[0])
+    }
+    const raised = await gripTest('height')
+    assert.ok(raised.h > 2.54 && raised.w === home.w && raised.d === home.d, JSON.stringify(raised))
+    const widened = await gripTest('width')
+    assert.ok(widened.w > raised.w && widened.h === raised.h && widened.d === raised.d)
+    const deeper = await gripTest('depth', 17)
+    assert.ok(
+      deeper.d > widened.d && deeper.w === widened.w && deeper.h === widened.h,
+      JSON.stringify(deeper)
+    )
+    const moved = await gripTest('move')
+    assert.ok(Math.abs(moved.x) > 0.05 && moved.w === deeper.w)
+    const turned = await gripTest('rotate')
+    assert.ok(Math.abs(turned.a - moved.a) > 0.025 && turned.x === moved.x, JSON.stringify(turned))
+    console.log(
+      'v2 · stepped terrain and foundations, plaza, meadow, shore, five projected handles',
+      table,
+      eco
+    )
     assert.equal(problems.length, 0, problems.slice(0, 3).join('\n'))
     console.log('PASS · offline, mouse, brushes, animation, village life, save/load, 4K, WebGL')
   } finally {

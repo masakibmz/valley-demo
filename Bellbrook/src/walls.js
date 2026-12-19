@@ -231,7 +231,7 @@ export function courtyard(field, paths, walls) {
   let count = 0
   for (let i = 0; i < mask.length; i++)
     if (mask[i] === 0 && field.h[i] > 0.083) {
-      field.cover[i * 4] = 196
+      if (!field.patches.has(i)) field.cover[i * 4] = 196
       count++
     }
   return count

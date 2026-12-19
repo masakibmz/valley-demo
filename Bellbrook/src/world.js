@@ -1,7 +1,17 @@
 import { T, v, sin, abs, exp, spring, dist, at, local, min, max, clamp, dispose } from './math'
 import { Field } from './valley'
 import { construct, baseHeight, door, masonry } from './houses'
-import { treeMesh, grassLand, woodland, placeWoods, peaks, banks, borders, cascades } from './garden'
+import {
+  treeMesh,
+  grassLand,
+  woodland,
+  placeWoods,
+  peaks,
+  banks,
+  borders,
+  cascades,
+  patchwork,
+} from './garden'
 import { trail, roadMesh, wallMesh, pathMask } from './roads'
 import { wallFrame, wallAt, wallNear, jointsFor, courtyard } from './walls'
 import { furnish } from './furniture'
@@ -39,6 +49,9 @@ export class World {
       m.visible = !low || !m.userData.far
       m.geometry.setDrawRange(0, Math.floor((m.geometry.index.count * (low ? 0.491 : 1)) / 3) * 3)
     }
+    if (this.patches)
+      for (const mesh of this.patches.children)
+        mesh.count = low ? Math.ceil(mesh.userData.amount * 0.46) : mesh.userData.amount
     for (let m of this.woods.children) {
       const count = m.userData.plants.length
       m.count = low ? Math.ceil(count * (m.userData.far ? 0.239 : 0.719)) : count
@@ -260,6 +273,7 @@ export class World {
     this.border = borders(this.mat, field, map)
     this.scene.add(this.border)
     this.border.userData.cheapMirror = true
+    this.refreshPatches()
     this.art.detailDirty = true
     this.falls = this.bank.userData.falls
     if (this.jets) dispose(this.jets)
@@ -275,6 +289,11 @@ export class World {
     this.life.refresh(map, this.paths, field, reset, remodel ? null : change)
     this.art.dirty = true
     this.art.setDay(map.hour)
+  }
+  refreshPatches() {
+    if (this.patches) dispose(this.patches)
+    this.patches = patchwork(this.mat, this.field, this.art.details === 0)
+    this.scene.add(this.patches)
   }
   updateSurface() {
     for (const pair of this.items.values()) {

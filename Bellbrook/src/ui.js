@@ -10,6 +10,10 @@ const names = ['轻盈', '均衡', '细腻']
 const line = () => `<div class="rule"></div>`
 const descriptions = {
   hill: '按住隆起山丘，拖动延展山脊',
+  terrace: '从起点刷出同高台地，在台上再画一层',
+  plaza: '铺一片碎石板，围出花屋前的小广场',
+  meadow: '轻刷草地，播撒成片野花',
+  shore: '沿水线刷出芦苇与鹅卵石，深水会变浅',
   water: '向下挖出湖面，连笔画成小河',
   cascade: '从泉眼往下游拖动，松手形成瀑布和水潭',
   flat: '轻刷山地或水面，恢复草地',
@@ -23,7 +27,7 @@ const descriptions = {
   tea: '点放茶桌，拖动决定朝向',
   bench: '点放长椅，拖动决定朝向',
   lamp: '点放一盏暖灯',
-  adjust: '点墙面换门窗与花架，拖动调尺寸，选瓦色后点屋顶换色',
+  adjust: '拖动箭头调尺寸，底环搬动或旋转，点墙换门窗',
   path: '拖着画路，穿墙成拱，遇水成桥',
   wall: '自由画弧，靠近墙角或圆塔吸附，穿路开拱',
   fence: '沿地形弯曲，回到起点合围成院',
@@ -255,7 +259,7 @@ export class Interface {
    <ul class="manual">
     <li>${icon('land')}<div><b>山水</b>按住抬高山丘。挖水连成河道，水面够宽、够长就会迎来小船。</div></li>
     <li>${icon('forest')}<div><b>林木</b>沿着草地刷出树林。按住 Shift 滚动滚轮调笔刷大小。</div></li>
-    <li>${icon('build')}<div><b>营造</b>拖出屋脊，滚轮调高度。拉塔时上移增高，横移增宽。改造时拖房子调尺寸，Shift 搬家，Alt 旋转，Ctrl 调进深。选好瓦色再点屋顶可换色。R 转向。</div></li>
+    <li>${icon('build')}<div><b>营造</b>拖出屋脊，滚轮调高度。拉塔时上移增高，横移增宽。改造时拖箭头调尺寸，底环搬动和旋转，点墙面切换门窗。也可用 Shift 搬家、Alt 旋转、Ctrl 调进深。选好瓦色再点屋顶可换色。R 转向。</div></li>
     <li>${icon('road')}<div><b>小径</b>先拉一截石墙，再画条路穿过它。陡坡会长出石阶，横跨水面则架起桥梁。</div></li>
     <li>${icon('time')}<div><b>日光</b>拖到傍晚看看亮灯的窗。入夜后，居民会沿路回家。</div></li>
    </ul>

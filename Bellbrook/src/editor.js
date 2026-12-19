@@ -19,7 +19,7 @@ import {
   tween,
   round,
 } from './math'
-import { demo } from './valley'
+import { demo, surfaces } from './valley'
 import { World, layers } from './world'
 import { construct, masonry, roofRise } from './houses'
 
@@ -30,8 +30,8 @@ import { Music } from './sound'
 import { snapAnchor } from './walls'
 import { fittingNames, hitFitting, nextFitting } from './joinery'
 export const modes = {
-  land: ['hill', 'water', 'cascade', 'flat'],
-  forest: ['cherry', 'lime', 'maple', 'pine', 'flowers'],
+  land: ['hill', 'terrace', 'water', 'cascade', 'flat', 'plaza'],
+  forest: ['cherry', 'lime', 'maple', 'pine', 'flowers', 'meadow', 'shore'],
   build: ['house', 'tower', 'tea', 'bench', 'lamp', 'adjust'],
   road: ['path', 'wall', 'fence'],
   time: ['sun'],
@@ -46,6 +46,10 @@ export const labels = {
   time: '日光',
   erase: '橡皮',
   hill: '抬山',
+  terrace: '台地',
+  meadow: '野花草甸',
+  plaza: '石板广场',
+  shore: '芦苇浅滩',
   water: '挖水',
   cascade: '瀑布',
   flat: '抚平',
@@ -112,9 +116,12 @@ export function validate(data) {
           throw Error('line')
         if (
           l === 'brushes' &&
-          (!modes.land.includes(o.type) || !num(o.r, 8) || !o.pts.every((p) => num(p.f, 4)))
+          ((!modes.land.includes(o.type) && !surfaces.includes(o.type)) ||
+            !num(o.r, 8) ||
+            !o.pts.every((p) => num(p.f, 4)))
         )
           throw Error('stamp')
+        if (o.type === 'terrace' && !num(o.level, 12.8)) throw Error('terrace')
         if (l === 'paths' && !num(o.w, 4)) throw Error('road')
         if (o.type === 'cascade' && o.pts.length !== 2) throw Error('cascade')
       } else if (l === 'walls') {
@@ -147,7 +154,8 @@ export function validate(data) {
           )
             throw Error('facade')
         }
-        if (l === 'trees' && (!modes.forest.includes(o.type) || !num(o.s, 4))) throw Error('tree')
+        if (l === 'trees' && (!modes.forest.includes(o.type) || surfaces.includes(o.type) || !num(o.s, 4)))
+          throw Error('tree')
         if (l === 'props' && !['tea', 'bench', 'lamp'].includes(o.type)) throw Error('prop')
         if (l !== 'trees' && !Number.isFinite(o.a)) throw Error('angle')
       }
@@ -331,6 +339,7 @@ export class Editor {
   }
   use(tool = '', mode = null) {
     if (this.gesture) this.cancel()
+    this.ui?.handles.reset()
     this.tool = tool
     if (mode) this.modes[tool] = mode
     this.dye = null
@@ -363,6 +372,7 @@ export class Editor {
     b.push(JSON.stringify(this.map))
     const target = JSON.parse(a.pop())
     this.auto = false
+    this.ui?.handles.reset()
     this.garden.rebuild(target, true)
     this.audio.ping('erase')
     this.ui?.history()
@@ -611,7 +621,7 @@ export class Editor {
     const pan = e.button === 1 || this.keys.has('Space') || (e.button === 2 && e.shiftKey)
     const orbit = e.button === 2 || !this.tool || this.tool === 'time' || this.ui?.hidden
     this.finishStroke()
-    const kind = pan ? 'pan' : orbit ? 'orbit' : this.tool
+    const kind = pan ? 'pan' : orbit ? 'orbit' : surfaces.includes(this.mode) ? 'land' : this.tool
     const g = (this.gesture = {
       kind,
       startX: x,
@@ -628,7 +638,12 @@ export class Editor {
       this.canvas.style.cursor = pan ? 'grabbing' : 'move'
       return
     }
-    const hit = this.ground(x, y)
+    const grip =
+      g.mode === 'adjust' && !e.altKey && !e.shiftKey && !e.ctrlKey ? this.ui?.handles.hit(x, y) : null
+    const selected = grip && this.garden.items.get(grip.id)
+    const hit =
+      this.ground(x, y, selected ? selected.obj.position.y : null) ||
+      (selected ? selected.obj.position.clone() : null)
     if (!hit) {
       this.gesture = null
       return
@@ -639,7 +654,11 @@ export class Editor {
     g.size = this.size
     if (kind === 'land') {
       g.o = { id: this.map.next++, type: this.mode, r: this.size, pts: [] }
+      if (g.mode === 'terrace')
+        g.o.level = clamp(0.65 + (round((hit.y - 0.65) / 1.16) + 1) * 1.16, 0.65, 12.74)
       g.target = this.field.h.slice()
+      g.isSurface = surfaces.includes(g.mode)
+      g.planted = -1
       g.active = new Set()
       g.lastAt = this.simTime
       if (g.mode === 'cascade') {
@@ -651,24 +670,31 @@ export class Editor {
       this.plant(g, hit)
     } else if (kind === 'build') {
       if (this.mode === 'adjust') {
-        const pair = this.pick(x, y, ['buildings'])
+        const pair = selected || this.pick(x, y, ['buildings'])
         if (!pair) {
-          this.ui?.toast('按住屋顶，纵向调高度，横向调宽度')
+          this.ui?.handles.reset()
           this.gesture = null
           return
         }
-        const surface = this.ray.intersectObject(pair.obj, true)[0]?.point
+        this.ui.handles.pinned = pair.o.id
+        this.ui.handles.target = pair.o
+        g.grip = grip
+        if (grip) {
+          g.plane = pair.obj.position.y
+          this.canvas.style.cursor = 'grabbing'
+        }
+        const surface = !grip && this.ray.intersectObject(pair.obj, true)[0]?.point
         if (surface && this.dye === null && !e.shiftKey && !e.altKey && !e.ctrlKey)
           g.fit = hitFitting(pair.o, pair.obj.userData.plan, surface, pair.obj.position.y)
         g.original = pair.o
         g.o = { ...pair.o }
-        g.move = e.shiftKey
-        g.angle = e.altKey
-        g.deep = e.ctrlKey
+        g.move = e.shiftKey || grip?.kind === 'move'
+        g.angle = e.altKey || grip?.kind === 'rotate'
+        g.deep = e.ctrlKey || grip?.kind === 'depth'
         g.rotation = this.rotation
         g.anchor = { x: pair.o.x - hit.x, z: pair.o.z - hit.z }
         pair.obj.visible = false
-        if (this.dye !== null && !g.move && !g.deep && !g.angle) g.o.roof = this.dye
+        if (!grip && this.dye !== null && !g.move && !g.deep && !g.angle) g.o.roof = this.dye
       } else {
         const type = this.mode,
           tower = type === 'tower'
@@ -773,7 +799,8 @@ export class Editor {
     const d = dist(g.last, p),
       now = this.simTime
     let n = first ? 1 : Math.floor(d / step)
-    const still = n === 0 && g.mode !== 'water' && now - g.lastAt > 0.107
+    const still =
+      n === 0 && !g.isSurface && !['water', 'terrace'].includes(g.mode) && now - g.lastAt > 0.107
     if (still) n = 1
     const actual = this.field.h
     this.field.h = g.target
@@ -783,7 +810,8 @@ export class Editor {
       const f = g.mode === 'water' ? 1 : g.mode === 'flat' ? 0.684 : first ? 0.827 : still ? 0.205 : 0.368
       const dab = { x: pos.x, z: pos.z, f }
       g.o.pts.push(dab)
-      this.field.dab(pos.x, pos.z, radius, g.mode, f)
+      this.field.dab(pos.x, pos.z, radius, g.mode, f, g.o.level)
+      if (i === n) this.sweep(pos, origin, radius)
       this.field.mark(pos.x, pos.z, radius, (j) => g.active.add(j))
       g.last.copy(pos)
       g.lastAt = now
@@ -798,6 +826,25 @@ export class Editor {
         )
     }
     this.field.h = actual
+    if (n && g.isSurface && this.simTime - g.planted > 0.091) {
+      this.garden.refreshPatches()
+      g.planted = this.simTime
+    }
+  }
+  sweep(p, prev, r) {
+    const u = this.art.u,
+      dx = p.x - prev.x,
+      dz = p.z - prev.z,
+      d = Math.hypot(dx, dz)
+    u.breeze.value.set(
+      p.x,
+      p.z,
+      d > 0.001 ? dx / d : cos(this.cur.yaw),
+      d > 0.001 ? dz / d : -sin(this.cur.yaw)
+    )
+    u.reach.value = r + 1.954
+    u.touchTime.value = this.simTime
+    if (this.random() < 0.291) this.air.petals(p, r)
   }
   terrainTick(g, dt) {
     if (!g.active.size) return
@@ -818,6 +865,8 @@ export class Editor {
       small = g.mode === 'flowers',
       s = g.size * r(0.784, 1.108)
     const o = { id: this.map.next, type: g.mode, x: p.x, z: p.z, s }
+    this.sweep(p, g.wind || g.start, g.size)
+    g.wind = p.clone()
     const occupied = this.map.trees.some((q) => dist(q, o) < (small ? 0.353 : 1.124) * s)
     if (
       occupied ||
@@ -859,6 +908,19 @@ export class Editor {
       } else if (g.move) {
         o.x = clamp(p.x + g.anchor.x, -28.7, 28.7)
         o.z = clamp(p.z + g.anchor.z, -28.7, 28.7)
+      } else if (g.grip) {
+        const { dx, dy, d, kind } = g.grip
+        const along = ((x - g.startX) * dx + (y - g.startY) * dy) / d
+        if (kind === 'rotate') {
+          const angle = (q) => Math.atan2(q.x - orig.x, q.z - orig.z)
+          o.a = orig.a + angle(p) - angle(g.start)
+        }
+        if (kind === 'height') o.h = clamp(orig.h + along, tower ? 2.11 : 1.93, 9.9)
+        if (kind === 'width') {
+          o.w = clamp(orig.w + 2 * along, tower ? 1.31 : 2.076, tower ? 4.666 : 8.999)
+          if (tower) o.d = o.w
+        }
+        if (kind === 'depth' && !tower) o.d = clamp(orig.d + 2 * along, 1.84, 4.762)
       } else if (g.angle) o.a = orig.a + (x - g.startX) * 0.014
       else if (g.deep && !tower) o.d = clamp(orig.d + (g.startY - y) * 0.013, 1.84, 4.762)
       else {
@@ -919,7 +981,7 @@ export class Editor {
   process(g, finish = false) {
     if (!g || !g.start) return
     const { x, y } = this.pointer
-    const p = this.ground(x, y, g.kind === 'land' ? g.start.y : null) || g.last
+    const p = this.ground(x, y, g.kind === 'land' ? g.start.y : (g.plane ?? null)) || g.last
     if (g.kind === 'land') {
       if (g.mode === 'cascade') {
         if (g.dirty || finish) this.waterfall(g, p)
@@ -1085,7 +1147,8 @@ export class Editor {
       return
     }
     let size = this.size
-    if (this.tool === 'forest') size *= this.mode === 'flowers' ? 0.665 : 0.914
+    if (this.tool === 'forest' && !surfaces.includes(this.mode))
+      size *= this.mode === 'flowers' ? 0.665 : 0.914
     if (this.tool === 'road') size = this.mode === 'path' ? size * 0.526 : 0.248
     if (this.tool === 'build')
       size = g?.preview || ['house', 'tower', 'adjust'].includes(this.mode) ? -0.1 : 0.48
@@ -1119,6 +1182,7 @@ export class Editor {
     }
     if (this.auto) this.setDay((this.map.hour + dt * 0.093) % 24)
     const movement = this.view(dt)
+    this.moved=movement
     const g = this.gesture
     if (g?.start && (g.dirty || g.kind === 'land')) {
       if (g.kind !== 'road' || this.simTime - this.lastPreview > 0.029) {

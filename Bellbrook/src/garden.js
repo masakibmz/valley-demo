@@ -21,7 +21,7 @@ import {
   abs,
 } from './math'
 import { K, Batch } from './mesh'
-import { stream } from './valley'
+import { stream, CELLS, STEP, HALF } from './valley'
 export const foliage = {
   cherry: [0xb04864, 0xf08296, 0xffb3b5, 0xffd4c6],
   maple: [0xa84626, 0xe06934, 0xf9a448, 0xffcc65],
@@ -709,7 +709,8 @@ export function banks(mat, field, map) {
       z = r(-17.6, 19.9),
       h = field.at(x, z),
       k = field.index(x, z) * 4
-    if (field.data[k + 2] > 15 || field.data[k + 3] > 165) continue
+    if (field.data[k + 2] > 15 || field.data[k + 3] > 165 || field.cover[k] > 50 || field.cover[k + 2] > 80)
+      continue
     const g = hypot(field.at(x + 0.22, z) - h, field.at(x, z + 0.22) - h) / 0.22
     if (h > -0.115 && h < 0.148) {
       if (r() < 0.43) reed(b, r, x, h - 0.041, z)
@@ -857,6 +858,9 @@ export function borders(mat, field, map) {
       k = 4 * field.index(x, z)
     if (
       field.data[k + 2] > 29 ||
+      field.cover[k] > 53 ||
+      field.cover[k + 1] > 80 ||
+      field.cover[k + 2] > 80 ||
       y < 0.156 ||
       field.data[k + 3] > 126 ||
       abs(field.at(x + 0.223, z) - y) > 0.237
@@ -1014,4 +1018,82 @@ export function cascades(mat, field, sources, preview = false) {
   const mesh = b.mesh(mat)
   mesh.userData.falls = falls
   return mesh
+}
+
+// One deterministic seed per painted cell. Repainting an area thickens its
+// colour without piling duplicate props on top of each other.
+export function patchwork(mat, field, low = false) {
+  const group = new T.Group(),
+    r = rng(937),
+    dummy = new T.Object3D()
+  const beds = Array.from({ length: 8 }, () => [])
+  const colors = [0xffebac, 0xfff8dd, 0xf89e89, 0xac97f2, 0xffcb4d]
+  for (const i of field.patches) {
+    const k = i * 4,
+      meadow = field.cover[k + 1],
+      shore = field.cover[k + 2]
+    if (
+      Math.max(meadow, shore) < 56 ||
+      field.cover[k] > 127 ||
+      field.data[k + 2] > 85 ||
+      field.data[k + 3] > 182
+    )
+      continue
+    const x = (i % CELLS) * STEP - HALF,
+      z = Math.floor(i / CELLS) * STEP - HALF
+    r.seed(i * 7763 + 33)
+    const u = x + r(-0.079, 0.079),
+      w = z + r(-0.08, 0.08),
+      h = field.at(u, w)
+    if (meadow > shore) {
+      const f = noise(u * 1.27, w * 1.64)
+      if (h < 0.066 || r() > ((0.047 + f * 0.322) * meadow) / 255) continue
+      const palette = Math.floor(noise(x * 0.789 + 35, z * 0.806 + 16) * 4.998)
+      const index = r() < 0.706 ? palette : r.int(0, 4)
+      beds[index].push({ x: u, z: w, h: h - 0.027, s: r(0.667, 1.186) * (0.776 + f * 0.411), a: r(0, tau) })
+    } else {
+      if (h < -0.321 || r() > (0.186 * shore) / 255) continue
+      const reedBed = h < 0.233 && h > -0.152 ? r() < 0.441 : h > 0.225 && r() < 0.153
+      const n = reedBed ? 5 : r.int(6, 7)
+      beds[n].push({ x: u, z: w, h: reedBed ? h - 0.024 : h - 0.013, s: r(0.671, 1.463), a: r(0, tau) })
+    }
+  }
+  for (let j = 0; j < beds.length; j++) {
+    const set = beds[j]
+    if (!set.length) continue
+    r.seed(719 + j)
+    const b = new Batch()
+    if (j < 5) {
+      stalk(b, r, 0, 0, 0, r(0.381, 0.534), colors[j], j === 3)
+      if (j % 2 === 0) stalk(b, r, 0.128, 0, 0.062, 0.347, colors[(j + 1) % 5])
+    } else if (j === 5) reed(b, r, 0, 0, 0)
+    else {
+      const radius = j === 6 ? 0.118 : 0.069
+      rock(b, r, 0, 0, 0, radius, radius * 0.629, radius * 1.393, j === 6 ? 0xb8a996 : 0x9c9391)
+    }
+    const count = min(set.length, j < 5 ? 1329 : 780)
+    const m = new T.InstancedMesh(b.geom(), mat, count)
+    // Interleave cells over the whole stroke, so eco mode never cuts off one end.
+    for (let n = 0; n < count; n++) {
+      const pick = r.int(n, set.length - 1)
+      const p = set[pick]
+      set[pick] = set[n]
+      set[n] = p
+      dummy.scale.setScalar(p.s)
+      dummy.position.set(p.x, p.h, p.z)
+      dummy.rotation.y = p.a
+      dummy.updateMatrix()
+      m.setMatrixAt(n, dummy.matrix)
+    }
+    m.userData.amount = count
+    m.userData.noShade = true
+    m.userData.cheapMirror = true
+    m.count = low ? Math.ceil(count * 0.46) : count
+    m.computeBoundingSphere()
+    group.add(m)
+  }
+  group.userData.plants = beds.slice(0, 5).reduce((n, bed) => n + bed.length, 0)
+  group.userData.pebbles = beds[6].length + beds[7].length
+  group.userData.reeds = beds[5].length
+  return group
 }

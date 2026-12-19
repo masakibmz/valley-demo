@@ -18,6 +18,7 @@ import {
   point,
 } from './math'
 import { Batch, K } from './mesh'
+export const surfaces = ['plaza', 'meadow', 'shore']
 export const WIDTH = 60,
   N = 384,
   CELLS = N + 1,
@@ -337,10 +338,11 @@ export class Field {
     this.h.set(this.base)
     this.data.fill(0)
     this.cover.fill(0)
+    this.patches = new Set()
     this.cascades = []
     for (const s of map.brushes) {
       if (s.type === 'cascade') this.cascades.push(this.spring(s))
-      else for (const p of s.pts) this.dab(p.x, p.z, s.r, s.type, p.f)
+      else for (const p of s.pts) this.dab(p.x, p.z, s.r, s.type, p.f, s.level)
     }
     this.flush()
   }
@@ -366,11 +368,44 @@ export class Field {
         if (l < 1) cb(j * CELLS + i, sqrt(l))
       }
   }
-  dab(x, z, r, type, f = 1) {
+  dab(x, z, r, type, f = 1, level = 1.85) {
+    const channel = surfaces.indexOf(type)
+    if (channel !== -1) {
+      this.mark(x, z, r, (i, l) => {
+        const w = smooth(1, 0.615, l)
+        const k = i * 4
+        if (type === 'shore' && this.h[i] < -0.064)
+          this.h[i] = lerp(
+            this.h[i],
+            -0.039 + 0.036 * noise((i % CELLS) * 0.34, Math.floor(i / CELLS) * 0.43),
+            w
+          )
+        for (let j = 0; j < 3; j++) {
+          this.cover[k + j] =
+            j === channel
+              ? Math.max(this.cover[k + j], Math.round(w * 255))
+              : Math.round(this.cover[k + j] * (1 - w))
+        }
+        this.patches.add(i)
+      })
+      this.coverTex.needsUpdate = true
+      return
+    }
     this.mark(x, z, r, (i, l) => {
       let t = smooth(1, 0.07, l),
         h = this.h[i]
       if (type === 'hill') h += t * f
+      if (type === 'terrace') {
+        // A single held stroke has a fixed elevation. Its last third breaks
+        // into a second, softer shelf instead of accumulating a pointed mound.
+        const shelf = level - 0.586 * (1 - smooth(0.772, 0.614, l))
+        h = lerp(h, shelf, smooth(0.996, 0.829, l))
+        if (l > 0.594) h = max(this.h[i], h)
+      }
+      if (type === 'flat') {
+        for (let c = 0; c < 3; c++) this.cover[i * 4 + c] *= 1 - t
+        this.coverTex.needsUpdate = true
+      }
       if (type === 'water') h = lerp(h, min(h, -0.86), clamp(f * smooth(1, 0.44, l)))
       if (type === 'flat') h = lerp(h, 0.65, clamp(f * t))
       this.h[i] = clamp(h, -1.82, 12.8)

@@ -126,6 +126,28 @@ export class Air {
       })
     }
   }
+  petals(p, radius) {
+    const r = this.r
+    for (let i = 0; i < 7; i++) {
+      const a = r(0, tau),
+        d = r(0.1, radius),
+        x = p.x + cos(a) * d,
+        z = p.z + sin(a) * d
+      this.bursts.push({
+        x,
+        z,
+        y: Math.max(0.02, this.garden.field.at(x, z)) + 0.165,
+        vy: r(1.06, 2.47),
+        vx: r(-0.362, 1.322),
+        vz: r(-0.747, 0.788),
+        age: 0,
+        max: r(0.73, 1.38),
+        color: r.pick([0xffbdbe, 0xfff0d0, 0x9fb84e, 0xf59592]),
+        size: r(0.048, 0.106),
+        kind: 1,
+      })
+    }
+  }
   tick(t, dt) {
     const { garden: g, fx, shine } = this,
       day = this.art.u.day.value,
@@ -173,7 +195,8 @@ export class Air {
         shine.push(x, y, z, p.s * 5.76, 0xffd853, glow * 0.461, 2)
         shine.push(x, y, z, p.s * 1.23, 0xffed73, glow * 1.28, 0)
       }
-      if (day > 0.1) shine.push(x, h + p.y, z, p.s * 0.83, 0xffeda4, day * smooth(0.06, 1, alpha) * 0.996, 3)
+      if (day > 0.1)
+        shine.push(x, h + p.y, z, p.s * 0.83, 0xffeda4, day * smooth(0.06, 1, alpha) * 0.996, 3)
     }
     for (let tree of g.map.trees) {
       if (tree.type !== 'cherry' || !g.items.get(tree.id)?.obj.visible) continue
@@ -229,13 +252,13 @@ export class Air {
     this.bursts = this.bursts.filter((p) => {
       p.age += dt
       if (p.age > p.max) return false
-      p.vy -= 7.91 * dt
+      p.vy -= (p.kind === 1 ? 3.74 : 7.91) * dt
       p.x += p.vx * dt
       p.z += p.vz * dt
       p.y += dt * p.vy
       let k = 1 - p.age / p.max
-      fx.push(p.x, p.y, p.z, p.size * (0.7 + k), p.color, 0.976 * k, p.liquid ? 0 : 4)
-      shine.push(p.x, p.y, p.z, p.size * 1.784, p.color, k * 0.832, 3)
+      fx.push(p.x, p.y, p.z, p.size * (0.7 + k), p.color, 0.976 * k, p.kind ?? (p.liquid ? 0 : 4))
+      if (!p.kind) shine.push(p.x, p.y, p.z, p.size * 1.784, p.color, k * 0.832, 3)
       return true
     })
     fx.upload()

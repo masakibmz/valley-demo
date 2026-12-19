@@ -864,3 +864,39 @@ input[type='range']:hover::-webkit-slider-thumb {
 .handles path.arrows {
   stroke-width: 2.4;
 }
+
+.handles .controls .orbit {
+  stroke: #fff6c9;
+  stroke-dasharray: 1 5;
+  stroke-width: 2.3;
+}
+.handles .controls .leaders {
+  stroke: #fff5d5;
+  stroke-width: 2;
+}
+.knob circle {
+  fill: #fff5d9;
+  stroke: #ae8155;
+  stroke-width: 1.4;
+}
+.handles .knob path {
+  stroke: #84532e;
+  stroke-width: 1.84;
+}
+.knob.move circle,
+.knob.rotate circle {
+  fill: #487f73;
+  stroke: #fff8e3;
+}
+.handles .knob.move path,
+.handles .knob.rotate path {
+  stroke: #fffdee;
+}
+.handles .knob.hot circle {
+  fill: #ec9549;
+  stroke: #fffadf;
+  stroke-width: 2;
+}
+.handles .knob.hot path {
+  stroke: #fff;
+}

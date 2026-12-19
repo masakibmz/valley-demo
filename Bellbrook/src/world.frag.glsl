@@ -50,7 +50,10 @@ vec3 water(vec3 p,vec3 eye,float light){
  float fres=pow(clamp(1.-abs(eye.y),0.,1.),2.4);
  vec3 pool=mix(brook,sky,clamp(.24+fres*.72+.05*light,.10,.89));
  float glitter=smoothstep(.81,.97,a*.61+b*.39);
- float foam=1.-smoothstep(.014,.10,dep+(a-.5)*.139);
+ float fringe=texture2D(cover,(x/60.+.5)*(384./385.)+.5/385.).b;
+ float foam=(1.-smoothstep(.003,.076,dep+(a-.5)*.115))*(1.-.912*fringe);
+ vec3 silt=mix(vec3(.434,.641,.591),vec3(.657,.751,.642),noise(x*8.31))*(fill+sunshine*(.22+.58*light));
+ pool=mix(pool,silt,smoothstep(.16,.91,fringe)*.61);
  float lines=smoothstep(.736,.84,a*.71+c*.29)*smoothstep(.41,.71,b);
  vec3 flow=texture2D(eddies,x/60.+.5).rgb;
  if(flow.y>.014){
@@ -122,6 +125,8 @@ void main(){
   float path=smoothstep(.15,.76,s.b+(p-.5)*.19);
   base=mix(lawn,road,path)*(1.-s.a*.45);
   vec4 surface=texture2D(cover,(pos.xz/60.+.5)*(384./385.)+.5/385.);
+  if(surface.g>.017)base=mix(base,mix(vec3(.416,.631,.31),vec3(.814,.815,.369),soft),surface.g*.55*(1.-path));
+  if(surface.b>.017)base=mix(base,mix(vec3(.588,.509,.413),vec3(.867,.819,.689),p),surface.b*.864*(1.-path));
   if(surface.r>.015) base=mix(base,setts(pos.xz,blade,soft)*(1.-s.a*.385),smoothstep(.05,.83,surface.r+(p-.5)*.119));
  }else if(k==22){
   // Broad washes, then broken dry-brush marks following the bedding plane.

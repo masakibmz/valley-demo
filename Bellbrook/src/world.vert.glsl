@@ -11,6 +11,9 @@ uniform sampler2D cover;
 uniform float clock;
 uniform vec3 lookAtWorld;
 uniform vec3 eyeAxis;
+uniform vec4 breeze;
+uniform float touchTime;
+uniform float reach;
 vec4 plot(vec2 p) {return texture2D(field,(p/60.+.5)*(384./385.)+.5/385.);}
 float packedH(ivec2 p){return dot(texelFetch(field,clamp(p,ivec2(0),ivec2(384)),0).rg,vec2(65280.,255.))/3200.-4.;}
 float land(vec2 p){
@@ -72,6 +75,17 @@ void main(){
   w.x+=wind*(k==10?.078*info.y:.022);
   w.z+=wind*(k==10?.126*info.y:.011);
   w.y+=.013*sin(wind*1.3+w.z*6.);
+ }
+ float age=clock-touchTime;
+ if(age>=0.&&age<.86&&(k==4||k==5||k==9||k==14||k==20)){
+   vec2 delta=w.xz-breeze.xy;
+   float r=length(delta);
+   float extent=1.-smoothstep(.143,reach,r);
+   float wave=sin(age*12.8+.63-.49*r)*exp(-age*4.67);
+   float blade=(k==5||k==20)?min(.113,max(.0,position.y*.377)):(k==14?.132:.071);
+   vec2 bend=breeze.zw+.32*delta/max(.1,r);
+   w.xz+=bend*extent*wave*blade;
+   w.y-=.031*extent*abs(wave);
  }
  if(k==14){
   w+=vec3(viewMatrix[0][0],viewMatrix[1][0],viewMatrix[2][0])*info.y;
