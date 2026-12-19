@@ -2,8 +2,10 @@ import { T, v, sin, abs, exp, spring, dist, at, local, min, max, clamp, dispose 
 import { Field } from './valley'
 import { construct, baseHeight, door, masonry } from './houses'
 import { treeMesh, grassLand, woodland, placeWoods, peaks, banks, borders, cascades } from './garden'
-import { trail, roadMesh, wallMesh, pathMask, wallFrame } from './roads'
+import { trail, roadMesh, wallMesh, pathMask } from './roads'
+import { wallFrame, wallAt, wallNear, jointsFor, courtyard } from './walls'
 import { furnish } from './furniture'
+import { facadePlan } from './joinery'
 import { Village } from './life'
 export const layers = ['buildings', 'trees', 'walls', 'props', 'paths']
 export class World {
@@ -12,6 +14,7 @@ export class World {
     const field = (this.field = art.field = new Field(scene, material))
     art.u.field.value = field.tex
     art.u.eddies.value = field.eddies
+    art.u.cover.value = field.coverTex
     this.art = art
     this.scene = scene
     this.mat = material
@@ -53,7 +56,8 @@ export class World {
     }
   }
   refreshItem(o, layer, model = null, grow = 0) {
-    let key = JSON.stringify(o)
+    const plan = layer === 'buildings' ? this.field.facades.get(o.id) : undefined
+    let key = JSON.stringify(o) + (plan?.key || '')
     let pair = this.items.get(o.id)
     if (pair && (pair.key !== key || model)) {
       this.drop(o.id)
@@ -63,7 +67,7 @@ export class World {
       const g =
         model ||
         (layer === 'buildings'
-          ? construct(this.mat, o)
+          ? construct(this.mat, o, plan)
           : layer === 'props'
             ? furnish(this.mat, o)
             : treeMesh(this.mat, o))
@@ -79,7 +83,7 @@ export class World {
       const y = this.sample(o)
       m.position.set(o.x, y, o.z)
       if (layer !== 'trees') m.rotation.y = o.a
-      m.visible = layer === 'buildings' || y > 0.034
+      m.visible = layer === 'buildings' ? !plan?.covered : y > 0.034
       if (layer === 'trees' && this.field.data[this.field.index(o.x, o.z) * 4 + 2] > 92) m.visible = false
     }
     return pair
@@ -87,6 +91,8 @@ export class World {
   // Encode local delays once. The same geometry then settles on the GPU without rebuilding a new house each frame.
   retile(o) {
     const pair = this.refreshItem(o, 'buildings')
+    const old = pair.obj.children.find((child) => child.userData.foundation)
+    if (old) dispose(old)
     const support = masonry(this.mat, o, this.field, pair.obj.position.y)
     if (support) pair.obj.add(support)
     this.decorate(pair, true)
@@ -132,7 +138,8 @@ export class World {
     }
     for (const o of this.map.props) if (o.type === 'lamp') add(o, this.sample(o) + 1.414)
     for (const o of this.map.buildings) {
-      const p = door(o)
+      if (!this.field.facades.get(o.id)?.entrance) continue
+      const p = door(o, this.field)
       add(p, this.sample(o) + 0.87)
     }
     for (const p of this.paths)
@@ -141,23 +148,31 @@ export class World {
       }
   }
   drawWall(w, paths, animate) {
-    if (!animate || w.fence) return wallMesh(this.mat, w, paths, this.field)
+    const joints = jointsFor(w, this.map)
+    if (!animate || w.fence) return wallMesh(this.mat, w, paths, this.field, null, joints)
     const old = this.items.get(w.id)?.obj.userData.gates || []
-    return wallMesh(this.mat, w, paths, this.field, (h, f) => {
-      if (old.some((q) => abs(q.x - h.x) < 0.39)) return 0
-      const p = at(f, h.x, 0)
-      let group = this.newArches.get(w.id)
-      if (!group) {
-        group = []
-        this.newArches.set(w.id, group)
-      }
-      const previous = group.find((a) => dist(a, p) < 0.614)
-      if (previous) return previous.time
-      const birth = this.time + 0.015
-      group.push({ ...p, time: birth })
-      this.onArch?.(v(p.x, h.spring + h.rise, p.z))
-      return birth
-    })
+    return wallMesh(
+      this.mat,
+      w,
+      paths,
+      this.field,
+      (h, f) => {
+        const p = wallAt(f, h.x)
+        if (old.some((q) => dist(q.point, p) < 0.396)) return 0
+        let group = this.newArches.get(w.id)
+        if (!group) {
+          group = []
+          this.newArches.set(w.id, group)
+        }
+        const previous = group.find((a) => dist(a, p) < 0.614)
+        if (previous) return previous.time
+        const birth = this.time + 0.015
+        group.push({ ...p, time: birth })
+        this.onArch?.(v(p.x, h.spring + h.rise, p.z))
+        return birth
+      },
+      joints
+    )
   }
   rebuild(map, reset = false, change = null, mode = 1, remodel = false) {
     const field = this.field,
@@ -170,6 +185,10 @@ export class World {
     const live = new Set(layers.flatMap((k) => map[k].map((o) => o.id)))
     for (let id of this.items.keys()) if (!live.has(id)) this.drop(id)
     field.from(map)
+    const levels = new Map(map.buildings.map((o) => [o.id, baseHeight(o, field)]))
+    field.facades = new Map(
+      map.buildings.map((o) => [o.id, facadePlan(o, map.buildings, map.paths, (q) => levels.get(q.id))])
+    )
     this.paths = map.paths.map((p) => trail(p, field, map.buildings))
     this.stacks = this.paths.map((p) => p.nodes)
     this.smokes = []
@@ -177,13 +196,15 @@ export class World {
     for (const o of map.buildings) {
       const pair = this.refreshItem(o, 'buildings', null, change?.id === o.id ? mode : 0)
       const pos = pair.obj.position
-      if (reset || !change || change.id === o.id || change.r) {
+      if (reset || !change || change.id === o.id || change.r || !pair.obj.userData.grounded) {
+        pair.obj.userData.grounded = true
         const old = pair.obj.children.find((k) => k.userData.foundation)
         if (old) dispose(old)
         const support = masonry(this.mat, o, field, pos.y)
         if (support) pair.obj.add(support)
       }
       field.shadow(o.x, o.z, max(o.w, o.d) * 0.815, 0.985)
+      if (!pair.obj.visible) continue
       for (const smoke of pair.obj.userData.smokes) {
         const p = at(o, smoke.x, smoke.z)
         this.smokes.push(v(p.x, smoke.y + pos.y, p.z))
@@ -197,10 +218,13 @@ export class World {
       this.refreshItem(o, 'props', null, change?.id === o.id ? mode : 0)
       field.shadow(o.x, o.z, o.type === 'lamp' ? 0.38 : o.type === 'tea' ? 1.37 : 0.98, 0.849)
     }
-    for (const w of map.walls) {
-      let f = wallFrame(w)
+    this.frames = map.walls.map(wallFrame)
+    this.yard = courtyard(field, this.paths, this.frames)
+    field.coverTex.needsUpdate = true
+    for (const [i, w] of map.walls.entries()) {
+      let f = this.frames[i]
       for (let x = -f.w / 2; x <= f.w * 0.5; x += 0.29) {
-        const pos = at(f, x, 0)
+        const pos = wallAt(f, x)
         field.shadow(pos.x, pos.z, w.fence ? 0.164 : 0.59, 0.526)
       }
     }
@@ -259,11 +283,15 @@ export class World {
         const y = this.sample(o)
         obj.position.y = y
         obj.visible =
-          layer === 'buildings' ||
-          (y > 0.034 && (layer !== 'trees' || this.field.data[this.field.index(o.x, o.z) * 4 + 2] <= 92))
+          layer === 'buildings'
+            ? !obj.userData.plan?.covered
+            : y > 0.034 && (layer !== 'trees' || this.field.data[this.field.index(o.x, o.z) * 4 + 2] <= 92)
       }
     }
     this.art.dirty = true
+  }
+  planFor(o) {
+    return facadePlan(o, this.map.buildings, this.map.paths, (q) => baseHeight(q, this.field))
   }
   previewClear() {
     for (let g of this.ghosts) dispose(g)
@@ -301,9 +329,9 @@ export class World {
           d = Infinity
           for (const q of this.paths.find((p) => p.id === o.id)?.nodes || []) d = min(d, hypotXZ(q, x, z))
         } else if (layer === 'walls') {
-          const a = wallFrame(o),
-            q = local(a, x, z)
-          d = Math.hypot(max(0, abs(q.x) - a.w / 2), q.z)
+          d =
+            wallNear(this.items.get(o.id)?.obj.userData.frame || wallFrame(o), { x, z }, best)?.d ??
+            Infinity
         } else if (layer === 'buildings') {
           const p = local(o, x, z)
           d = Math.hypot(max(0, abs(p.x) - o.w / 2), max(0, abs(p.z) - o.d / 2)) + 0.09

@@ -2,8 +2,6 @@ import {
   v,
   point,
   dist,
-  at,
-  local,
   lerp,
   sampleLine,
   tween,
@@ -28,45 +26,7 @@ const sand = 0xdabd91,
   plaster = 0xe5caa0,
   wood = 0x84563e
 const orientation = (a, b) => -atan2(b.z - a.z, b.x - a.x)
-export function wallFrame(o) {
-  const p = tween(o.p, o.q, 0.5)
-  return { ...p, a: orientation(o.p, o.q), w: dist(o.p, o.q) }
-}
-export function gates(wall, paths) {
-  const f = wallFrame(wall),
-    holes = []
-  for (const path of paths) {
-    let a = null
-    for (const p of path.nodes) {
-      const q = local(f, p.x, p.z)
-      if (a && a.z >= 0 !== q.z >= 0) {
-        const t = -a.z / (q.z - a.z)
-        const x = lerp(a.x, q.x, t),
-          y = lerp(a.y, p.y, t)
-        if (abs(x) < f.w / 2) {
-          let r = clamp(path.w * 0.621 + 0.055, 0.571, 1.13)
-          let ox = clamp(x, -f.w * 0.5 + r + 0.15, f.w * 0.5 - r - 0.15)
-          if (f.w < r * 2 + 0.3) ox = 0
-          r += abs(x - ox) * 0.83
-          holes.push({ x: ox, r, y })
-        }
-      }
-      a = { ...q, y: p.y }
-    }
-  }
-  holes.sort((a, b) => a.x - b.x)
-  let list = []
-  for (const h of holes) {
-    const prev = list.at(-1)
-    if (prev && h.x - h.r < prev.x + prev.r + 0.43) {
-      let end = max(prev.x + prev.r, h.x + h.r)
-      prev.x = (prev.x - prev.r + end) * 0.5
-      prev.r = end - prev.x
-      prev.y = max(h.y, prev.y)
-    } else list.push(h)
-  }
-  return list
-}
+import { wallFrame, wallAt, bend, gates } from './walls'
 function arch(b, r, x, y, rad, rise, top, d, birth) {
   // Individual voussoirs connect the two sides of the barrel vault.
   const steps = 15,
@@ -126,14 +86,14 @@ function stockade(b, _r, x1, x2, get, h) {
     }
   }
 }
-export function wallMesh(mat, o, paths, field, animate = null) {
+export function wallMesh(mat, o, paths, field, animate = null, joints = []) {
   const b = new Batch(),
     r = rng(o.id * 1693),
     f = wallFrame(o),
-    holes = gates(o, paths),
+    holes = gates(o, paths, f),
     D = 0.386
   const get = (x) => {
-    let p = at(f, x, 0)
+    let p = wallAt(f, x)
     return max(-0.11, field.at(p.x, p.z))
   }
   const W = f.w,
@@ -198,18 +158,33 @@ export function wallMesh(mat, o, paths, field, animate = null) {
         b.box(x, y + 0.193, 0, 0.291, 0.279, D + 0.042, tint(plaster, r(0.946, 1.042)), K.stone, 0.017)
     }
     for (let s of [-1, 1]) {
+      const joint = joints[s === -1 ? 0 : 1]
+      if (joint?.owner === false || holes.some((h) => abs(h.x - s * span) < h.r + 0.19)) continue
       const x = s * span,
         y = top(x),
         base = get(x) - 0.433
       b.box(x, (y + base) * 0.5 + 0.059, 0, 0.563, y - base + 0.14, 0.591, sand, K.stone)
       b.box(x, y + 0.138, 0, 0.63, 0.17, 0.68, plaster, K.stone, 0.024)
       b.box(x, y + 0.308, 0, 0.476, 0.229, 0.486, sand, K.stone, 0.013)
-      if (W > 4.32) lantern(b, x, y + 0.697, 0, 1.063)
+      if (joint?.touching) {
+        for (let u of [-1, 1])
+          b.box(x + u * 0.212, y + 0.488, 0, 0.173, 0.218, 0.571, plaster, K.stone, 0.018)
+        ivy(b, r, x + 0.193, y + 0.162, 0.314, min(o.h, 1.14), 1.17)
+      } else if (W > 4.32) lantern(b, x, y + 0.697, 0, 1.063)
     }
   }
+  if (o.fence)
+    for (let i = 0; i < 2; i++) {
+      if (!joints[i]?.touching || !joints[i]?.owner) continue
+      const x = (i ? 1 : -1) * span,
+        y = get(x)
+      b.box(x, y + o.h * 0.49, 0, 0.169, o.h + 0.217, 0.169, wood, K.wood, 0.015)
+      b.drum(x, y + o.h + 0.086, 0, 0.143, 0.019, 0.153, 0xb78150, K.wood, 6)
+    }
+  bend(b, f)
   const mesh = b.mesh(mat)
-  mesh.position.set(f.x, 0, f.z)
-  mesh.rotation.y = f.a
+  mesh.userData.frame = f
+  mesh.userData.joints = joints
   mesh.userData.gates = holes
   mesh.userData.mapId = o.id
   return mesh
@@ -232,7 +207,8 @@ export function trail(path, field, buildings = []) {
     stairs = []
   // A landing joins a hand-drawn path to the raised threshold, even on a steep slope.
   for (const o of buildings) {
-    const stop = door(o),
+    if (field.facades?.has(o.id) && !field.facades.get(o.id).entrance) continue
+    const stop = door(o, field),
       height = baseHeight(o, field) + 0.073
     for (let side = 0; side < 2; side++) {
       const first = side === 0 ? nodes[0] : nodes[nodes.length - 1]

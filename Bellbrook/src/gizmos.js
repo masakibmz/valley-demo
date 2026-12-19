@@ -1,5 +1,6 @@
-import { v, at, sin, cos, tau, max, dist, clamp } from './math'
+import { v, at, sin, cos, tau, max, clamp } from './math'
 import { roofRise, baseHeight } from './houses'
+import { wallFrame } from './walls'
 const NS = 'http://www.w3.org/2000/svg'
 // Project the real, editable outline. Strokes stay a constant pixel width at every zoom level.
 export class Handles {
@@ -91,13 +92,12 @@ export class Handles {
         this.hide()
         return
       }
-      const { p, q, h } = house,
-        u = v(p.x, e.field.at(p.x, p.z) + h + 0.301, p.z),
-        w = v(q.x, e.field.at(q.x, q.z) + h + 0.301, q.z)
-      outline = path([u, w])
-      arrows = arrow(u, w)
-      label = '长度　' + dist(p, q).toFixed(1)
-      tag = e.project(w)
+      const frame = wallFrame(house)
+      const line = frame.nodes.map((q) => v(q.x, e.field.at(q.x, q.z) + house.h + 0.301, q.z))
+      outline = path(line)
+      arrows = arrow(line.at(-2), line.at(-1))
+      label = (g.snap ? '已吸附　' : '长度　') + frame.w.toFixed(1)
+      tag = e.project(line.at(-1))
     } else {
       if (!house) {
         let pos = e.ground(p.x, p.y)

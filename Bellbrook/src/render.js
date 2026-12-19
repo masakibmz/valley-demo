@@ -127,6 +127,7 @@ export class Painter {
       fogStrength: 1,
       field: null,
       eddies: null,
+      cover: null,
       leafTex: leafTexture(),
       paper: paperTexture(),
       lightMatrix: new T.Matrix4(),

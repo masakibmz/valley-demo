@@ -374,6 +374,146 @@ async function run() {
       )
     }
     assert.equal((await stats()).gl, 0)
+    // Keep this fixture small enough to verify exact pointer hit positions.
+    const blankScene = async (extra = {}) => {
+      await page.evaluate((extra) => {
+        const e = bell
+        e.replace({
+          version: 1,
+          blank: true,
+          hour: 10,
+          next: 500,
+          buildings: [],
+          trees: [],
+          walls: [],
+          paths: [],
+          props: [],
+          brushes: [],
+          ...extra,
+        })
+        e.snap(0, false, true)
+        e.past = []
+        e.future = []
+        e.ui.history()
+      }, extra)
+      await settle()
+    }
+    const stroke = async (points) => {
+      const all = await Promise.all(points.map(([x, z]) => at(x, z)))
+      await page.mouse.move(all[0].x, all[0].y)
+      await page.mouse.down()
+      for (const q of all.slice(1)) await page.mouse.move(q.x, q.y, { steps: 5 })
+      await page.mouse.up()
+      await page.waitForTimeout(72)
+    }
+    const home = { id: 11, type: 'house', x: -2, z: -3, w: 3.68, d: 2.42, h: 3.36, a: 0, roof: 0, fancy: 2 }
+    const turret = {
+      id: 12,
+      type: 'tower',
+      x: -2,
+      z: -1.66,
+      w: 2.26,
+      d: 2.26,
+      h: 4.4,
+      a: 0.08,
+      roof: 1,
+      fancy: 1,
+    }
+    await blankScene({ buildings: [home, turret] })
+    const joinDetails = await page.evaluate(() => {
+      const f = bell.field.facades.get(11)
+      return {
+        hidden: f.sockets.filter((q) => q.blind).length,
+        joins: f.joints.length,
+        front: f.entrance?.point,
+      }
+    })
+    assert.ok(
+      joinDetails.hidden > 0 && joinDetails.joins > 0 && !joinDetails.front,
+      JSON.stringify(joinDetails)
+    )
+    await blankScene({ buildings: [home, { ...home, id: 12, roof: 2 }] })
+    assert.deepEqual(await page.evaluate(() => [11, 12].map((k) => bell.garden.items.get(k).obj.visible)), [
+      false,
+      true,
+    ])
+    await blankScene({ buildings: [home] })
+    await press('4')
+    await mode('wall')
+    await stroke([
+      [-6.7, 0.14],
+      [-4.5, 0.82],
+      [-2, 1.42],
+      [0.334, 1.206],
+      [1.89, -0.16],
+    ])
+    const wall = await page.evaluate(() => bell.map.walls[0])
+    assert.ok(wall.pts.length > 6 && Math.max(...wall.pts.map((q) => q.z)) > 1.26)
+    await mode('path')
+    await stroke([
+      [-2, -1.54],
+      [-2, 0.56],
+      [-2, 4.42],
+    ])
+    const opened = await page.evaluate(() => {
+      const e = bell,
+        g = e.garden,
+        b = g.items.get(e.map.walls[0].id).obj
+      const { gates } = b.userData
+      const q = e.life.gates[0],
+        attr = b.geometry.attributes.info
+      let keys = 0
+      for (let j = 0; j < attr.count; j++)
+        if (attr.getX(j) === 1 && attr.getY(j) > 0.2 && attr.getZ(j) > 0) keys++
+      return {
+        n: gates.length,
+        keys,
+        p: q,
+        open: q && e.life.network.ground.land(q.x, q.z),
+        linked: e.field.facades.get(11).entrance?.linked,
+      }
+    })
+    assert.ok(
+      opened.n === 1 && opened.keys > 30 && opened.p.z > 1 && opened.open && opened.linked,
+      JSON.stringify(opened)
+    )
+    await mode('fence')
+    await stroke([
+      [1.93, -0.22],
+      [1.82, -1.27],
+      [-0.133, -1.72],
+    ])
+    const snapped = await page.evaluate(() => bell.map.walls[1])
+    assert.deepEqual(snapped.p, wall.q)
+    assert.ok(Math.abs(snapped.q.x + 0.16) < 0.003 && Math.abs(snapped.q.z + 1.79) < 0.003)
+    await stroke([
+      [2.65, -0.75],
+      [4.45, -1.49],
+      [6.26, -0.04],
+      [5.54, 2.11],
+      [3.48, 1.77],
+      [2.69, -0.73],
+    ])
+    assert.ok(await page.evaluate(() => bell.garden.yard > 70))
+    await press('3')
+    await mode('adjust')
+    const spotOnFace = await at(
+      -2,
+      -1.78,
+      await page.evaluate(() => bell.garden.sample(bell.map.buildings[0]) + 1.07)
+    )
+    await touch(spotOnFace)
+    const fit = await page.evaluate(() => bell.map.buildings[0].facade)
+    assert.equal(Object.keys(fit).length, 1)
+    await press('Control+z')
+    assert.equal(await page.evaluate(() => bell.map.buildings[0].facade), undefined)
+    await press('Control+y')
+    assert.deepEqual(await page.evaluate(() => bell.map.buildings[0].facade), fit)
+    console.log(
+      'v2 · joined facades, curved arches, snapping, courtyard, fitting edits',
+      joinDetails,
+      opened
+    )
     assert.equal(problems.length, 0, problems.slice(0, 3).join('\n'))
     console.log('PASS · offline, mouse, brushes, animation, village life, save/load, 4K, WebGL')
   } finally {

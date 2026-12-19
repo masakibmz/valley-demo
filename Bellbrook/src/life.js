@@ -20,7 +20,6 @@ import {
   point,
   tween,
   at,
-  local,
   yaw,
   turn,
   sampleLine,
@@ -30,7 +29,7 @@ import { Footing } from './footing'
 import { Person, skiff } from './people'
 import { door, baseHeight } from './houses'
 import { seats } from './furniture'
-import { gates, wallFrame } from './roads'
+import { gates } from './walls'
 function closest(items, p, cost = dist) {
   let best = null,
     d = Infinity
@@ -102,17 +101,21 @@ class Network {
       }
     this.homes = map.buildings.map((o) => {
       // Joined roofs can share an entrance when an inner door is enclosed.
-      const doorway = door(o)
+      const plan = field.facades.get(o.id)
       let entrance = o
-      for (const other of map.buildings) {
-        if (other === o) continue
-        const u = local(other, doorway.x, doorway.z)
-        if (abs(u.x) < other.w * 0.51 && abs(u.z) < other.d * 0.515) {
-          entrance = other
-          break
-        }
+      if (plan && !plan.entrance) {
+        const shared = closest(
+          map.buildings.filter(
+            (q) =>
+              q !== o &&
+              field.facades.get(q.id)?.entrance &&
+              dist(q, o) < hypot(q.w, q.d) * 0.5 + hypot(o.w, o.d) * 0.5 + 0.51
+          ),
+          o
+        )
+        if (shared) entrance = shared
       }
-      const end = { ...door(entrance), y: baseHeight(entrance, field) + 0.093 }
+      const end = { ...door(entrance, field), y: baseHeight(entrance, field) + 0.093 }
       return { id: o.id, obj: o, end, node: this.near(end) }
     })
     this.tables = map.props
@@ -266,8 +269,7 @@ export class Village {
     this.map = map
     this.field = field
     this.gates = map.walls.flatMap((o) => {
-      const q = wallFrame(o)
-      return gates(o, paths).map((g) => at(q, g.x, 0))
+      return gates(o, paths).map((g) => g.point)
     })
     if (reset) {
       for (let p of this.people) p.body.dispose()

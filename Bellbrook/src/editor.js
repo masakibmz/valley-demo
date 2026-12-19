@@ -27,6 +27,8 @@ import { cascades } from './garden'
 import { furnish } from './furniture'
 import { Air } from './air'
 import { Music } from './sound'
+import { snapAnchor } from './walls'
+import { fittingNames, hitFitting, nextFitting } from './joinery'
 export const modes = {
   land: ['hill', 'water', 'cascade', 'flat'],
   forest: ['cherry', 'lime', 'maple', 'pine', 'flowers'],
@@ -117,6 +119,11 @@ export function validate(data) {
         if (o.type === 'cascade' && o.pts.length !== 2) throw Error('cascade')
       } else if (l === 'walls') {
         if (!coord(o.p) || !coord(o.q) || !num(o.h, 8)) throw Error('wall')
+        if (
+          o.pts !== undefined &&
+          (!Array.isArray(o.pts) || o.pts.length < 2 || o.pts.length > 4096 || !o.pts.every(coord))
+        )
+          throw Error('wall points')
       } else {
         if (!coord(o)) throw Error('obj')
         if (
@@ -128,6 +135,18 @@ export function validate(data) {
             ![0, 1, 2, 3].includes(o.roof))
         )
           throw Error('home')
+        if (l === 'buildings' && o.facade !== undefined) {
+          if (
+            !o.facade ||
+            typeof o.facade !== 'object' ||
+            Array.isArray(o.facade) ||
+            Object.keys(o.facade).length > 256 ||
+            Object.entries(o.facade).some(
+              ([k, v]) => !/^\d{1,2}-[01]-\d{1,2}$/.test(k) || !Object.hasOwn(fittingNames, String(v))
+            )
+          )
+            throw Error('facade')
+        }
         if (l === 'trees' && (!modes.forest.includes(o.type) || !num(o.s, 4))) throw Error('tree')
         if (l === 'props' && !['tea', 'bench', 'lamp'].includes(o.type)) throw Error('prop')
         if (l !== 'trees' && !Number.isFinite(o.a)) throw Error('angle')
@@ -271,7 +290,7 @@ export class Editor {
     }
     for (const o of map.props) include(o.x, field.at(o.x, o.z) + 0.84, o.z, 1.18)
     for (const w of map.walls)
-      for (const p of [w.p, w.q]) include(p.x, field.at(p.x, p.z) + w.h * 0.57, p.z, w.h * 0.69)
+      for (const p of w.pts || [w.p, w.q]) include(p.x, field.at(p.x, p.z) + w.h * 0.57, p.z, w.h * 0.69)
     for (const s of [...map.brushes, ...map.paths]) {
       const n = min(26, s.pts.length)
       for (let i = 0; i < n; i++) {
@@ -390,7 +409,11 @@ export class Editor {
     a.target.x = clamp(a.target.x, -20, 20)
     a.target.z = clamp(a.target.z, -20, 20)
     if (lateral || fore || this.gesture?.kind === 'pan')
-      a.target.y = clamp(this.field.at(a.target.x, a.target.z) + max(0.629, a.distance * 0.068), 0.724, 10.3)
+      a.target.y = clamp(
+        this.field.at(a.target.x, a.target.z) + max(0.629, a.distance * 0.068),
+        0.724,
+        10.3
+      )
     let movement =
       c.target.distanceTo(a.target) +
       abs(a.yaw - c.yaw) * 4 +
@@ -561,7 +584,8 @@ export class Editor {
     this.keys.add(k)
     if (k === 'Space') e.preventDefault()
     if (e.repeat) return
-    if (k.startsWith('Digit') && Number(e.key) >= 1 && Number(e.key) <= 5) this.use(tools[Number(e.key) - 1])
+    if (k.startsWith('Digit') && Number(e.key) >= 1 && Number(e.key) <= 5)
+      this.use(tools[Number(e.key) - 1])
     if (k === 'KeyX') this.use('erase')
     if (k === 'KeyR' && this.tool === 'build') {
       this.rotation += PI * 0.125
@@ -633,6 +657,9 @@ export class Editor {
           this.gesture = null
           return
         }
+        const surface = this.ray.intersectObject(pair.obj, true)[0]?.point
+        if (surface && this.dye === null && !e.shiftKey && !e.altKey && !e.ctrlKey)
+          g.fit = hitFitting(pair.o, pair.obj.userData.plan, surface, pair.obj.position.y)
         g.original = pair.o
         g.o = { ...pair.o }
         g.move = e.shiftKey
@@ -659,7 +686,9 @@ export class Editor {
       this.build(g, hit, x, y)
     } else if (kind === 'road') {
       this.garden.newArches.clear()
-      const p = point(hit.x, hit.z)
+      const anchor = this.mode === 'path' ? null : snapAnchor(this.map, hit)
+      const p = anchor ? point(anchor.x, anchor.z) : point(hit.x, hit.z)
+      g.anchor = anchor
       g.o =
         this.mode === 'path'
           ? { id: this.map.next++, pts: [p], w: this.size }
@@ -671,6 +700,7 @@ export class Editor {
               fence: this.mode === 'fence',
             }
       g.mask = this.field.data.slice()
+      if (this.mode !== 'path') g.spine = [p]
       if (this.mode === 'path') {
         this.field.trail(hit.x, hit.z, g.size)
         this.field.tex.needsUpdate = true
@@ -705,7 +735,13 @@ export class Editor {
       const ratio = distance / (innerHeight * this.art.u.lens.value)
       this.aim.target.x -= ratio * (dx * cos(yaw) + (dy * sin(yaw)) / max(0.21, sin(pitch)))
       this.aim.target.z -= ratio * (-dx * sin(yaw) + (dy * cos(yaw)) / max(0.21, sin(pitch)))
-    } else g.dirty = true
+    } else {
+      g.dirty = true
+      if (g.spine && g.spine.length < 4094) {
+        const q = this.ground(x, y)
+        if (q && dist(q, g.spine.at(-1)) > 0.398) g.spine.push(point(q.x, q.z))
+      }
+    }
     g.lastX = x
     g.lastY = y
   }
@@ -870,7 +906,9 @@ export class Editor {
     }
     this.garden.previewClear()
     const m = (g.preview = this.garden.ghost(
-      house || tower ? construct(this.art.material, o) : furnish(this.art.material, o)
+      house || tower
+        ? construct(this.art.material, o, this.garden.planFor(o))
+        : furnish(this.art.material, o)
     ))
     m.userData.form = [o.w || 1, o.h || 1, o.d || 1]
     m.position.set(o.x, this.garden.sample(o), o.z)
@@ -912,7 +950,13 @@ export class Editor {
           }
         }
       } else if (d > 0.082 || finish) {
-        g.o.q = point(p.x, p.z)
+        const loop = g.spine.length > 6 && g.spine.some((a) => dist(a, g.o.p) > 1.2)
+        g.snap = snapAnchor(this.map, p, loop ? g.o.p : null)
+        const q = g.snap ? point(g.snap.x, g.snap.z) : point(p.x, p.z)
+        const spine = g.spine.slice()
+        while (spine.length > 1 && dist(spine.at(-1), q) < 0.424) spine.pop()
+        g.o.q = q
+        g.o.pts = spine.concat(q)
         g.last.copy(p)
         if (!finish) {
           this.garden.previewClear()
@@ -966,9 +1010,10 @@ export class Editor {
         }
         this.map.paths.push(g.o)
       } else {
-        if (dist(g.o.p, g.o.q) < 0.435) {
+        if (dist(g.o.p, g.o.q) < 0.435 && (g.o.pts?.length || 0) < 4) {
           g.o.p = at({ ...g.start, a: this.cur.yaw }, -1.49, 0)
           g.o.q = at({ ...g.start, a: this.cur.yaw }, 1.49, 0)
+          g.o.pts = [g.o.p, g.o.q]
         }
         this.map.walls.push(g.o)
       }
@@ -977,6 +1022,22 @@ export class Editor {
       if (g.original) {
         const i = this.map.buildings.indexOf(g.original)
         const same = ['x', 'z', 'h', 'w', 'd', 'a'].every((k) => g.original[k] === g.o[k])
+        if (same && g.fit && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) < 5.5) {
+          const style = nextFitting(g.fit)
+          g.o.facade = { ...g.original.facade, [g.fit.key]: style }
+          this.map.buildings[i] = g.o
+          this.garden.rebuild(this.map, false, g.o, 2, true)
+          this.air.burst(
+            v(g.fit.point.x, this.garden.sample(g.o) + g.fit.y + 0.32, g.fit.point.z),
+            0xffdda1,
+            11,
+            0.224
+          )
+          this.ui?.toast(fittingNames[style] + ' · 再点墙面换样式', 1290)
+          this.audio.ping('house', true)
+          this.record(g.before)
+          return
+        }
         if (same && g.original.roof === g.o.roof) {
           this.garden.items.get(g.o.id).obj.visible = true
           this.art.dirty = true

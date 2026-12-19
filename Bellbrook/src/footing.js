@@ -1,7 +1,7 @@
 // Last metres of a walk. The road graph owns bridges and steps. This small
 // search is only used to join the graph to a door, chair, or isolated footpath.
 import { abs, dist, hypot, round, local, tween } from './math'
-import { wallFrame, gates } from './roads'
+import { wallFrame, gates, wallNear } from './walls'
 const STEP = 0.314
 const key = (i, j) => (i + 128) * 256 + j + 128
 class Queue {
@@ -61,9 +61,8 @@ export class Footing {
   land(x, z) {
     if (abs(x) > 29 || abs(z) > 29 || this.field.at(x, z) < 0.054 || this.inside(x, z)) return false
     for (const w of this.walls) {
-      const q = local(w, x, z)
-      if (abs(q.z) > w.thick || abs(q.x) > w.w * 0.5 + 0.246) continue
-      if (!w.open.some((h) => abs(q.x - h.x) < h.r - 0.136)) return false
+      const q = wallNear(w, { x, z }, w.thick)
+      if (q && !w.open.some((h) => abs(q.s - h.x) < h.r - 0.136)) return false
     }
     return true
   }

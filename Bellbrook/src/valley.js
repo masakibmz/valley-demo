@@ -259,6 +259,11 @@ export class Field {
     this.foam = new Uint8Array(this.foamSize ** 2 * 4)
     this.eddies = new T.DataTexture(this.foam, this.foamSize, this.foamSize, T.RGBAFormat)
     this.eddies.minFilter = this.eddies.magFilter = T.LinearFilter
+    this.facades = new Map()
+    this.coverSize = CELLS
+    this.cover = new Uint8Array(CELLS * CELLS * 4)
+    this.coverTex = new T.DataTexture(this.cover, CELLS, CELLS, T.RGBAFormat)
+    this.coverTex.minFilter = this.coverTex.magFilter = T.LinearFilter
     this.h = new Float32Array(CELLS * CELLS)
     this.base = new Float32Array(this.h.length)
     this.data = new Uint8Array(this.h.length * 4)
@@ -331,6 +336,7 @@ export class Field {
     }
     this.h.set(this.base)
     this.data.fill(0)
+    this.cover.fill(0)
     this.cascades = []
     for (const s of map.brushes) {
       if (s.type === 'cascade') this.cascades.push(this.spring(s))

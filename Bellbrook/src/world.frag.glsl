@@ -2,6 +2,7 @@ precision highp sampler2DShadow;
 uniform sampler2DShadow shadeTex;
 uniform sampler2D lakeTex;
 uniform sampler2D eddies;
+uniform sampler2D cover;
 uniform sampler2D leafTex;
 uniform mat4 lakeVP;
 uniform float pixelShadow;
@@ -68,6 +69,20 @@ vec3 water(vec3 p,vec3 eye,float light){
  pool+=sunshine*sunband*(.11+.16*a+.061*l)*light;
  return pool;
 }
+vec3 setts(vec2 x,float grain,float wash){
+  vec2 uv=x*vec2(2.57,3.87);
+  float row=floor(uv.y);
+  uv.x+=mod(row,2.)*.51+.08*noise(vec2(row,1.));
+  float seed=noise(floor(uv)+.5);
+  vec2 q=abs(fract(uv)-.5);
+  float d=max(q.x,q.y)+.028*grain;
+  float aa=min(.155,max(.018,fwidth(uv.x)*.31));
+  float gap=smoothstep(.468-aa,.483+aa,d);
+  vec3 stone=mix(vec3(.674,.574,.473),vec3(.953,.837,.677),seed);
+  stone*=.863+.167*grain+.098*wash;
+  stone+=vec3(.065,.055,.044)*(1.-smoothstep(.01,.056,abs(d-.411)));
+  return mix(stone,vec3(.551,.479,.411),gap*.73);
+}
 void main(){
  int k=int(extra.x+.5);
  if(mirror>.5&&pos.y<.005)discard;
@@ -106,6 +121,8 @@ void main(){
   vec3 road=vec3(.875,.747,.56)*(.84+.13*soft+.105*p+.088*blade);
   float path=smoothstep(.15,.76,s.b+(p-.5)*.19);
   base=mix(lawn,road,path)*(1.-s.a*.45);
+  vec4 surface=texture2D(cover,(pos.xz/60.+.5)*(384./385.)+.5/385.);
+  if(surface.r>.015) base=mix(base,setts(pos.xz,blade,soft)*(1.-s.a*.385),smoothstep(.05,.83,surface.r+(p-.5)*.119));
  }else if(k==22){
   // Broad washes, then broken dry-brush marks following the bedding plane.
   vec2 slab=vec2(pos.x*.853+pos.z*.56,pos.y+.143*pos.x-.112*pos.z);

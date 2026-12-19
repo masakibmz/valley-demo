@@ -7,6 +7,7 @@ varying vec3 extra;
 varying vec4 lightPos;
 uniform mat4 lightMatrix;
 uniform sampler2D field;
+uniform sampler2D cover;
 uniform float clock;
 uniform vec3 lookAtWorld;
 uniform vec3 eyeAxis;
@@ -59,6 +60,7 @@ void main(){
   vec4 s=plot(anchor);
   float h=land(anchor);
   float size=smoothstep(.055,.32,h)*(1.-smoothstep(.14,.84,s.b))*(1.-.75*s.a)*(1.-smoothstep(.971,.997,s.a));
+  size*=1.-smoothstep(.17,.66,texture2D(cover,(anchor/60.+.5)*(384./385.)+.5/385.).r);
   if(size<.09){gl_Position=vec4(-5.,-5.,-5.,1.);return;}
   float sw=sin(anchor.x*1.63+anchor.y*.91+clock*1.72)+.6*sin(anchor.y*2.7+clock*2.1);
   w.x+=sw*w.y*.23;

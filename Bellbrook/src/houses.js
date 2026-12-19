@@ -18,6 +18,7 @@ import {
   at,
 } from './math'
 import { Batch, K } from './mesh'
+import { facadePlan } from './joinery'
 const wood = 0x815042,
   dark = 0x593b36,
   stone = 0xd9bd91,
@@ -397,7 +398,117 @@ function balcony(b, r, w, y) {
       b.ball(x, h + 0.047, 0.789, 0.05, 0.052, 0.058, r.pick([0xff605b, 0xff91a4, 0xffedaf]), K.bloom, 6, 3)
   }
 }
-function elevation(b, r, w, h, side, frame, fancy) {
+function doorGarden(b, r, w, h) {
+  const col = 0xbdac93
+  for (let i = 0; i < 3; i++) {
+    const width = w + 0.347 + i * 0.072
+    for (let j = 0; j < 2; j++)
+      b.box(
+        (j - 0.5) * width * 0.5,
+        0.004 - i * 0.025,
+        0.32 + i * 0.216,
+        width * 0.5 - 0.012,
+        0.087,
+        0.217,
+        tint(col, r(0.91, 1.131)),
+        K.stone,
+        0.014
+      )
+  }
+  const x = -(w / 2 + 0.237)
+  b.lathe(
+    x,
+    0.0,
+    0.335,
+    [
+      [0, 0.109],
+      [0.048, 0.111],
+      [0.261, 0.173],
+      [0.276, 0.192],
+      [0.312, 0.191],
+      [0.312, 0.0, 0x674636],
+    ],
+    0xb66745,
+    K.stone,
+    12
+  )
+  for (let i = 0; i < 16; i++) {
+    const dx = sin(i * 2.4) * r(0.047, 0.174),
+      z = 0.33 + cos(i * 2.4) * 0.108,
+      y = 0.33 + r(0.022, 0.152)
+    b.ball(x + dx, y, z, 0.08, 0.103, 0.086, r.pick([0x77a053, 0x668449, 0x82a446]), K.leaf, 6, 4)
+    if (i % 2 === 0)
+      b.ball(
+        x + dx,
+        y + 0.088,
+        z,
+        0.061,
+        0.063,
+        0.059,
+        r.pick([0xff655a, 0xffd878, 0xff9d91]),
+        K.bloom,
+        6,
+        4
+      )
+  }
+  if (h > 1.84) b.rod([-0.007, 0.056, 0.728], [0.057, 0.078, 0.654], 0.019, 0.019, col, K.stone)
+}
+function adorn(b, r, side, h, frame, fancy, roof) {
+  for (const fit of side.slots) {
+    const { x, y, w, h: rise, isDoor, style, clear, upper, span, round } = fit
+    if (fit.blind || style === 'bare') continue
+    const z = round ? -0.015 : 0
+    b.local(x, 0, z, 0, () => {
+      if (isDoor) {
+        frontDoor(b, r, 0, y, 0, w, rise, tint(frame, 0.792))
+        if (clear) {
+          if (fit.linked) doorGarden(b, r, w, h)
+          const light = min(0.623, w * 0.5 + 0.177)
+          const head = min(h - 0.191, 1.511)
+          if (style !== 'sign') {
+            lantern(b, light, head - 0.219, 0.206, 0.811)
+            b.rod([light, head, 0], [light, head - 0.083, 0.216], 0.026, 0.024, dark, K.metal)
+          }
+          if (style === 'canopy') canopy(b, r, min(3.18, span * 1.32), h, 0, 1, frame)
+          if (style === 'pergola') pergola(b, r, min(3.253, span * 1.325), h, 0)
+          if (style === 'sign') shingle(b, min(span * 0.422, 0.578), min(h - 0.162, 1.812), 0.078, roof)
+        }
+      } else {
+        smallWindow(
+          b,
+          r,
+          0,
+          y,
+          0,
+          w,
+          rise,
+          frame,
+          style === 'shutters' && clear && span > 0.92,
+          clear && style !== 'balcony' && (style === 'shutters' || fancy === 2 || r() < 0.385)
+        )
+        if (style === 'balcony' && upper && clear) balcony(b, r, min(2.21, span * 0.934), y - 0.137)
+      }
+    })
+  }
+  for (const join of side.corners) {
+    const H = join.height
+    b.box(join.x, H * 0.5 - 0.072, 0.072, 0.242, H + 0.219, 0.232, 0xc7b291, K.stone, 0.022)
+    for (let i = 0; i < H / 0.322; i++)
+      b.box(
+        join.x,
+        i * 0.322 + 0.121,
+        0.092,
+        i % 2 ? 0.266 : 0.303,
+        0.304,
+        0.228,
+        tint(stone, r(0.918, 1.074)),
+        K.stone
+      )
+    b.box(join.x, H, 0.084, 0.389, 0.142, 0.331, bone, K.stone, 0.027)
+    ivy(b, r, join.x - 0.042, H + 0.024, 0.262, H * 0.864, 1.241)
+  }
+}
+function elevation(b, r, w, h, side, frame, fancy, face, roof) {
   const gable = side % 2 === 1,
     front = side === 0,
     upper = h >= 3.08
@@ -419,40 +530,9 @@ function elevation(b, r, w, h, side, frame, fancy) {
       fancy === 1 ? bone : wood,
       fancy === 1 ? K.stone : K.wood
     )
-  if (front) {
-    frontDoor(b, r, 0, 0.047, 0, 0.737, min(1.45, h - 0.13), tint(frame, 0.74))
-    lantern(b, 0.661, 1.25, 0.218, 0.91)
-    b.rod([0.66, 1.54, 0.01], [0.66, 1.44, 0.218], 0.026, 0.025, dark, K.metal)
-  }
-  const n = max(1, Math.floor(w / 1.28))
-  for (let i = 0; i < n; i++) {
-    let x = ((i - (n - 1) * 0.5) * w) / n
-    if (front && abs(x) < 0.96) continue
-    smallWindow(
-      b,
-      r,
-      x,
-      0.583,
-      0,
-      min(0.54, w * 0.241),
-      min(0.87, h * 0.39),
-      frame,
-      fancy !== 1,
-      fancy !== 1 || r() < 0.5
-    )
-  }
-  if (front && w >= 2.83 && n === 2)
-    for (let s of [-1, 1]) smallWindow(b, r, s * w * 0.342, 0.626, 0, 0.426, 0.76, frame, false, true)
-  if (upper) {
-    const m = max(1, round(w / 1.44))
-    for (let i = 0; i < m; i++) {
-      let x = ((i + 0.5 - m * 0.5) * w) / m
-      smallWindow(b, r, x, h * 0.605, 0, 0.458, min(0.986, h * 0.28), frame, fancy === 2, r() < 0.42)
-    }
-    if (front && w > 2.3) balcony(b, r, min(2.21, w * 0.63), h * 0.544)
-  }
+  adorn(b, r, face, h, frame, fancy, roof)
   for (let s of [-1, 1])
-    if (front || r() < 0.77) {
+    if (face.ivy[s < 0 ? 0 : 1] && (front || r() < 0.77)) {
       let length = r(0.53, 0.924) * h
       ivy(b, r, s * (w / 2 - 0.235), -0.043, 0.102, length, 1.05, 1)
       if (r() < 0.56) ivy(b, r, s * (w / 2 - 0.354), 0.09, 0.109, length * 0.72, 1.32, 1)
@@ -493,7 +573,7 @@ function wash(b, height) {
     arr[a + 11] = shade
   }
 }
-function cottage(b, top, green, r, o, smokes) {
+function cottage(b, top, green, r, o, smokes, plan) {
   const { w, d, h, roof, fancy } = o
   const plaster = r.pick([0xf1d8b1, 0xffe5be, 0xeed6ad, 0xffeaca]),
     frame = fancy === 1 ? 0x855343 : r.pick(shutter)
@@ -505,14 +585,18 @@ function cottage(b, top, green, r, o, smokes) {
     b.local(0, 0, 0, i * PI * 0.5, () =>
       b.local(0, 0, dist * 0.5, () => {
         plasterWall(b, width, h, plaster)
-        elevation(b, r, width, h, i, frame, fancy)
+        elevation(b, r, width, h, i, frame, fancy, plan.sides[i], o.roof)
       })
     )
   }
-  if (fancy !== 1 && w >= 2.769) {
-    if (o.id % 3 === 0) canopy(green, r, w, h, d, 1, frame)
-    else if (o.id % 3 === 1) pergola(green, r, w, h, d)
-    if (w > 3.21) shingle(green, w * 0.448, min(h - 0.28, 1.834), d * 0.5 + 0.074, o.roof)
+  if (
+    fancy !== 1 &&
+    w > 3.21 &&
+    !plan.sides[0].blocked(w * 0.448, 1.314, 0.222, 0.747) &&
+    !plan.sides[0].slots.some((s) => !s.blind && s.style === 'sign') &&
+    !o.facade?.['0-0-' + Math.floor(plan.sides[0].slots.filter((s) => !s.upper).length / 2)]
+  ) {
+    shingle(green, w * 0.448, min(h - 0.28, 1.834), d * 0.5 + 0.074, o.roof)
   }
   const slope = roofRise(o),
     eave = 0.228,
@@ -546,7 +630,8 @@ function cottage(b, top, green, r, o, smokes) {
           top.box(d * 0.221 * k, slope * 0.308, 0.036, 0.074, slope * 0.449, 0.078, wood, K.wood)
         }
       }
-      smallWindow(top, r, 0, 0.312, 0.02, 0.428, min(0.79, slope * 0.4), frame)
+      if (!plan.sides[s > 0 ? 1 : 3].blocked(0, h + 0.31, 0.65, 0.22))
+        smallWindow(top, r, 0, 0.312, 0.02, 0.428, min(0.79, slope * 0.4), frame)
       for (let k of [-1, 1]) {
         let tileCount = round(hypot(dep, slope) / 0.262)
         for (let j = 0; j < tileCount; j++) {
@@ -569,6 +654,7 @@ function cottage(b, top, green, r, o, smokes) {
   let dormers = w >= 4.3 ? 2 : w >= 2.64 ? 1 : 0
   for (let i = 0; i < dormers; i++) {
     let x = dormers === 1 ? w * 0.1 : (i === 0 ? -0.259 : 0.253) * w
+    if (plan.sides[0].blocked(x, h + 0.33, 0.83, 0.124)) continue
     top.local(0, h, 0, 0, () =>
       dormer(top, r, x, slope * 0.18, dep * 0.864, roof, frame, fancy === 1 || w > 3.22)
     )
@@ -576,16 +662,19 @@ function cottage(b, top, green, r, o, smokes) {
   const x = -w * 0.326,
     z = -dep * 0.27,
     y = h + slope + 0.514
-  for (let i = 0; i < 7; i++)
-    top.box(x, y - 1.274 + 0.184 * i, z, 0.375, 0.181, 0.414, tint(stone, r(0.689, 0.972)), K.stone)
-  top.box(x, y - 0.032, z, 0.492, 0.147, 0.531, 0x94563c, K.roof, 0.018)
-  top.box(x, y + 0.042, z, 0.35, 0.016, 0.371, 0x503e3b, K.wood)
-  top.drum(x, y + 0.014, z, 0.143, 0.122, 0.271, 0x9f5c48, K.roof, 9)
-  top.drum(x, y + 0.264, z, 0.161, 0.17, 0.094, 0xba7853, K.roof, 9)
-  smokes.push({ x, y: y + 0.33, z })
+  if (!plan.hidden(at(o, x, z), y - 0.56, 0.29)) {
+    for (let i = 0; i < 7; i++)
+      top.box(x, y - 1.274 + 0.184 * i, z, 0.375, 0.181, 0.414, tint(stone, r(0.689, 0.972)), K.stone)
+    top.box(x, y - 0.032, z, 0.492, 0.147, 0.531, 0x94563c, K.roof, 0.018)
+    top.box(x, y + 0.042, z, 0.35, 0.016, 0.371, 0x503e3b, K.wood)
+    top.drum(x, y + 0.014, z, 0.143, 0.122, 0.271, 0x9f5c48, K.roof, 9)
+    top.drum(x, y + 0.264, z, 0.161, 0.17, 0.094, 0xba7853, K.roof, 9)
+    smokes.push({ x, y: y + 0.33, z })
+  }
   if (fancy === 1) {
     for (let s of [-1, 1]) {
       const xx = s * w * 0.383
+      if (plan.sides[0].blocked(xx, h - 1.21, 0.34, 0.297)) continue
       top.drum(xx, h - 0.03, d / 2 + 0.21, 0.122, 0.066, 0.31, gilt, K.metal)
       green.local(xx, h - 0.01, d / 2 + 0.22, 0, () => {
         green.rod([0, 0, -0.34], [0, 0, 0.1], 0.029, 0.029, dark, K.metal)
@@ -678,7 +767,7 @@ function turretRoof(b, r, w, y, h, style, fancy) {
   if (fancy || w > 1.78)
     flag(b, 0, y + h + 0.232, 0, style === 1 ? 0xe85140 : 0xffad36, w > 2.24 ? 1.09 : 0.79)
 }
-function tower(b, top, _green, r, o) {
+function tower(b, top, _green, r, o, plan) {
   let { w, h, roof, fancy } = o
   const R = w * 0.5
   b.lathe(
@@ -751,42 +840,28 @@ function tower(b, top, _green, r, o) {
         )
       )
   }
-  const count = max(4, round((R * tau) / 1.147))
-  for (let j = 0; j < count; j++) {
-    b.local(0, 0, 0, (tau * j) / count, () => {
-      if (j === 0) frontDoor(b, r, 0, 0.06, R - 0.023, min(0.701, R * 0.83), 1.397, 0x745043)
-      else if (h > 3.3 && j % 2 === 0) smallWindow(b, r, 0, 0.879, R - 0.009, 0.27, 0.613, 0x8a634b)
-      if (h > 2.93 || j !== 0)
-        smallWindow(
-          b,
-          r,
-          0,
-          h - 1.565,
-          R - 0.013,
-          min(0.381, R * 0.448),
-          0.756,
-          0xa17959,
-          false,
-          j % 3 === 0
-        )
-      if (r() < 0.688) ivy(b, r, R * 0.36, 0.126, R + 0.036, min(h - 0.59, r(0.81, 2.65)), 1.21, 1)
+  for (const side of plan.sides) {
+    b.local(0, 0, 0, side.a, () => {
+      b.local(0, 0, R, 0, () => adorn(b, r, side, h, 0x96705c, 1, roof))
+      if (side.ivy[1] && r() < 0.688)
+        ivy(b, r, min(R * 0.36, 0.38), 0.126, R + 0.036, min(h - 0.59, r(0.81, 2.65)), 1.21, 1)
     })
   }
   turretRoof(top, r, w, h, roofRise(o), roof, fancy)
-  if (w >= 2) {
+  if (w >= 2 && !plan.sides[0].blocked(0.19, h + 0.21, 0.73, 0.19)) {
     const hR = roofRise(o)
     top.local(0, h, 0, 0.24, () => dormer(top, r, 0, hR * 0.173, R * 0.973, roof, 0x8a614a, false))
   }
 }
-export function construct(mat, o) {
+export function construct(mat, o, plan = facadePlan(o)) {
   const group = new T.Group(),
     r = rng(o.id * 719 + 10)
   const body = new Batch(5500),
     top = new Batch(6300),
     vine = new Batch(),
     smokes = []
-  if (o.type === 'tower') tower(body, top, vine, r, o)
-  else cottage(body, top, vine, r, o, smokes)
+  if (o.type === 'tower') tower(body, top, vine, r, o, plan)
+  else cottage(body, top, vine, r, o, smokes, plan)
   wash(body, o.h)
   for (let [idx, g] of [body, top, vine].entries())
     if (g.n) {
@@ -795,6 +870,7 @@ export function construct(mat, o) {
       mesh.userData.houseId = o.id
       group.add(mesh)
     }
+  group.userData.plan = plan
   group.userData.smokes = smokes
   group.userData.kind = 'building'
   return group
@@ -815,8 +891,8 @@ export function baseHeight(o, field) {
   }
   return max(0.13, level - 0.067)
 }
-export function door(o) {
-  return at(o, 0, o.d * 0.5 + 0.24)
+export function door(o, field = null) {
+  return field?.facades?.get(o.id)?.entrance?.point || at(o, 0, o.d * 0.5 + 0.24)
 }
 
 // A stepped retaining wall grows under exposed sides of the footprint.
